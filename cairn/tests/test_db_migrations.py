@@ -68,6 +68,56 @@ def test_configure_adds_priority_to_legacy_intents_table(tmp_path, monkeypatch) 
     assert row["priority"] is None
 
 
+def test_configure_adds_confidence_to_legacy_facts_table(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "legacy_facts.db"
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE facts (
+                id TEXT NOT NULL,
+                project_id TEXT NOT NULL,
+                description TEXT NOT NULL,
+                PRIMARY KEY (id, project_id)
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO facts (id, project_id, description) VALUES ('f001', 'proj_001', 'legacy fact')"
+        )
+
+    monkeypatch.setattr(db, "_db_path", None)
+    db.configure(path)
+
+    with db.get_conn() as conn:
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(facts)")}
+        row = conn.execute("SELECT confidence FROM facts WHERE id = 'f001'").fetchone()
+    assert "confidence" in columns
+    assert row["confidence"] is None
+
+
+def test_configure_adds_complete_min_confidence_to_legacy_settings(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "legacy_settings.db"
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE settings (
+                intent_timeout INTEGER NOT NULL DEFAULT 15,
+                reason_timeout INTEGER NOT NULL DEFAULT 15
+            )
+            """
+        )
+        conn.execute("INSERT INTO settings (rowid, intent_timeout, reason_timeout) VALUES (1, 20, 20)")
+
+    monkeypatch.setattr(db, "_db_path", None)
+    db.configure(path)
+
+    with db.get_conn() as conn:
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(settings)")}
+        row = conn.execute("SELECT complete_min_confidence FROM settings WHERE rowid = 1").fetchone()
+    assert "complete_min_confidence" in columns
+    assert row["complete_min_confidence"] == 0
+
+
 def test_configure_maps_disabled_bootstrap_mode_to_false(tmp_path, monkeypatch) -> None:
     path = tmp_path / "intermediate.db"
     with sqlite3.connect(path) as conn:

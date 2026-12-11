@@ -155,8 +155,8 @@ def conclude(project_id: str, intent_id: str, body: ConcludeRequest):
         fid = next_fact_id(conn, project_id)
 
         conn.execute(
-            "INSERT INTO facts (id, project_id, description) VALUES (?, ?, ?)",
-            (fid, project_id, body.description),
+            "INSERT INTO facts (id, project_id, description, confidence) VALUES (?, ?, ?, ?)",
+            (fid, project_id, body.description, body.confidence),
         )
         conn.execute(
             "UPDATE intents SET to_fact_id = ?, worker = ?, last_heartbeat_at = ?, concluded_at = ? WHERE id = ? AND project_id = ?",
@@ -169,6 +169,6 @@ def conclude(project_id: str, intent_id: str, body: ConcludeRequest):
         ).fetchone()
 
         return ConcludeResponse(
-            fact=Fact(id=fid, description=body.description),
+            fact=Fact(id=fid, description=body.description, confidence=body.confidence),
             intent=intent_to_model(conn, updated, project_id),
         )

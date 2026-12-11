@@ -12,7 +12,7 @@ When rejecting a task, return the following (under no circumstances should you r
 
 Normal return example:
 ```json
-{"accepted": true, "data": {"description": "..."}}
+{"accepted": true, "data": {"description": "...", "confidence": 0.9}}
 ```
 
 # Rules
@@ -20,6 +20,7 @@ Normal return example:
 - If you later receive a conclude-phase instruction in the same session, that newer conclude instruction overrides this exploration instruction immediately. In conclude phase, you must stop exploring, stop waiting, stop running or planning further actions, and return the required summary JSON right away.
 - `description` must clearly state the confirmed key objective results. For example, in a CTF scenario, it may include multiple flags, shells, privilege proofs, key exploitation results, and similar evidence. Do not put long data blobs in `description`; long data should be placed in a file and referenced from `description` instead.
 - `description` should contain only the latest incremental facts discovered. Do not repeat information already present in the graph snapshot, and do not include redundant details that do not help advance Goal.
+- Optionally include `confidence`: a number between 0.0 and 1.0 stating how well-grounded and verified this finding is, where 1.0 means directly proven (e.g. a flag you read, a shell you obtained, a command whose output you saw) and low values mean inferred, unverified, or circumstantial. Be honest: a weakly-grounded fact with a high confidence misleads every later worker that builds on it. Omit `confidence` only if you genuinely cannot assess it.
 
 # Context
 ## Graph

@@ -35,6 +35,7 @@ from cairn.server.services import (
     project_reason_from_row,
     utcnow,
     validate_facts_exist,
+    validate_facts_grounded,
     validate_goal_not_in_sources,
 )
 
@@ -261,6 +262,7 @@ def complete_project(project_id: str, body: CompleteRequest):
         expire_reason_leases(conn, project_id)
         validate_facts_exist(conn, project_id, body.from_)
         validate_goal_not_in_sources(body.from_)
+        validate_facts_grounded(conn, project_id, body.from_)
 
         now = utcnow()
         iid = next_intent_id(conn, project_id)

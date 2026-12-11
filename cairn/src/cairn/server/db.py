@@ -12,7 +12,8 @@ _db_path: Path | None = None
 SCHEMA = """\
 CREATE TABLE IF NOT EXISTS settings (
     intent_timeout INTEGER NOT NULL DEFAULT 15,
-    reason_timeout INTEGER NOT NULL DEFAULT 15
+    reason_timeout INTEGER NOT NULL DEFAULT 15,
+    complete_min_confidence REAL NOT NULL DEFAULT 0
 );
 
 INSERT OR IGNORE INTO settings (rowid, intent_timeout, reason_timeout) VALUES (1, 15, 15);
@@ -33,6 +34,7 @@ CREATE TABLE IF NOT EXISTS facts (
     id TEXT NOT NULL,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     description TEXT NOT NULL,
+    confidence REAL,
     PRIMARY KEY (id, project_id)
 );
 
@@ -93,6 +95,8 @@ def configure(path: Path) -> None:
         conn.executescript(SCHEMA)
         _ensure_project_columns(conn)
         _ensure_intent_columns(conn)
+        _ensure_fact_columns(conn)
+        _ensure_settings_columns(conn)
 
 
 def _ensure_project_columns(conn: sqlite3.Connection) -> None:
@@ -109,6 +113,18 @@ def _ensure_intent_columns(conn: sqlite3.Connection) -> None:
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(intents)")}
     if "priority" not in columns:
         conn.execute("ALTER TABLE intents ADD COLUMN priority REAL")
+
+
+def _ensure_fact_columns(conn: sqlite3.Connection) -> None:
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(facts)")}
+    if "confidence" not in columns:
+        conn.execute("ALTER TABLE facts ADD COLUMN confidence REAL")
+
+
+def _ensure_settings_columns(conn: sqlite3.Connection) -> None:
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(settings)")}
+    if "complete_min_confidence" not in columns:
+        conn.execute("ALTER TABLE settings ADD COLUMN complete_min_confidence REAL NOT NULL DEFAULT 0")
 
 
 @contextmanager

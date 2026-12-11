@@ -154,6 +154,37 @@ def test_explore_payload_rejects_planning_text() -> None:
         validate_explore_payload(parse_json_output("Need inspect files and keep working."))
 
 
+def test_explore_payload_parses_confidence() -> None:
+    kind, description, confidence = validate_explore_payload(
+        {"accepted": True, "data": {"description": "found flag", "confidence": 0.95}}
+    )
+    assert kind == "fact"
+    assert description == "found flag"
+    assert confidence == 0.95
+
+
+def test_explore_payload_defaults_confidence_to_none() -> None:
+    kind, description, confidence = validate_explore_payload(
+        {"accepted": True, "data": {"description": "found flag"}}
+    )
+    assert kind == "fact"
+    assert confidence is None
+
+
+def test_explore_payload_rejects_out_of_range_confidence() -> None:
+    with pytest.raises(ValueError, match="confidence out of range"):
+        validate_explore_payload(
+            {"accepted": True, "data": {"description": "x", "confidence": 1.5}}
+        )
+
+
+def test_explore_payload_rejects_non_numeric_confidence() -> None:
+    with pytest.raises(ValueError, match="invalid confidence"):
+        validate_explore_payload(
+            {"accepted": True, "data": {"description": "x", "confidence": "high"}}
+        )
+
+
 def test_pi_driver_extracts_session_and_last_assistant_text() -> None:
     driver = PiDriver()
     stdout = "\n".join(
