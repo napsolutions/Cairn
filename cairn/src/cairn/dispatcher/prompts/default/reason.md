@@ -19,7 +19,7 @@ If Goal has been satisfied, return:
 
 If Goal has not been satisfied but new intents should be proposed, return:
 ```json
-{"accepted": true, "data": {"intents": [{"from": ["f001"], "description": "..."}, {"from": ["f002", "f003"], "description": "..."}]}}
+{"accepted": true, "data": {"intents": [{"from": ["f001"], "description": "...", "priority": 0.9}, {"from": ["f002", "f003"], "description": "...", "priority": 0.4}]}}
 ```
 
 If Goal has not been satisfied and no new intent should currently be proposed, return:
@@ -37,6 +37,7 @@ If Goal has not been satisfied and no new intent should currently be proposed, r
 - Each Intent should be a high-value exploration direction. It does not need to be overly detailed. Focus on the core insight and a clear direction. Do not be too broad, do not output redundant details that do not help advance Goal, and do not be overly specific. The main requirement is that each intent is an independent, clearly defined, high-value direction.
 - An Intent may originate from multiple facts.
 - Different intents should cover different exploration dimensions and avoid duplication or heavy overlap.
+- Give each proposed intent a `priority`: a number between 0.0 and 1.0 expressing how promising this direction is relative to the others, where higher means it should be explored sooner. Workers pick up the highest-priority unclaimed intent first, so reserve high values (close to 1.0) for the directions most likely to advance Goal, and low values for speculative or fallback directions. `priority` is optional; if you omit it the direction is treated as medium priority.
 
 ## Context
 ### Graph

@@ -87,9 +87,11 @@ def _export_yaml(conn, project_id: str) -> str:
             "description": i["description"],
             "creator": i["creator"],
             "worker": i["worker"],
-            "created_at": format_export_timestamp(i["created_at"]),
-            "concluded_at": format_export_timestamp(i["concluded_at"]),
         }
+        if i["priority"] is not None:
+            entry["priority"] = i["priority"]
+        entry["created_at"] = format_export_timestamp(i["created_at"])
+        entry["concluded_at"] = format_export_timestamp(i["concluded_at"])
         intent_list.append(entry)
 
     if intent_list:

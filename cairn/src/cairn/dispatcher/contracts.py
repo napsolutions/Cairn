@@ -90,6 +90,12 @@ def validate_reason_payload(
         for i, intent in enumerate(intents):
             if not isinstance(intent, dict) or "from" not in intent or "description" not in intent:
                 raise ValueError(f"invalid intent at index {i}")
+            priority = intent.get("priority")
+            if priority is not None:
+                if isinstance(priority, bool) or not isinstance(priority, (int, float)):
+                    raise ValueError(f"invalid priority at index {i}")
+                if not 0.0 <= float(priority) <= 1.0:
+                    raise ValueError(f"priority out of range at index {i}")
         if not intents and open_intents_empty:
             raise ValueError("intents must not be empty when open_intents is empty")
         intents = intents[:max_intents]

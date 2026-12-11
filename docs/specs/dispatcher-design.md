@@ -363,6 +363,7 @@ dispatcher/
 - 如果 `intent` 存在，则 `intent.from` 和 `intent.description` 都必须存在
 - 如果 `{open_intents}` 为空，说明当前图里没有任何进行中的探索；此时若没有 `data.complete`，则必须返回 `intent`
 - 如果 `{open_intents}` 非空，且没有 `data.complete`，则允许不返回 `intent`
+- 每个提出的 intent 可以带一个可选的 `priority`（`0.0`–`1.0` 的浮点数），表示该方向相对其他方向的价值，越大越应优先探索；Dispatcher 据此对未认领 intent 做“前沿最优先”的 `explore` 选择。`priority` 可省略，超出 `[0.0, 1.0]` 视为非法结果，本次 `reason` 作废，不写图
 
 #### 接口映射
 
@@ -561,7 +562,7 @@ if running_project_count < runtime.max_running_projects:
 
 1. 如果项目仍处于初始态，先按 `project.bootstrap_enabled` 和 Worker 能力决定路径：未开启或没有支持 `bootstrap` 的 Worker 时直接 `reason`，否则执行 `bootstrap`；若已经存在保留 bootstrap intent，则继续该阶段
 2. 如果满足“新态势”重触发条件，优先派发 `reason`
-3. 否则如果存在未认领 intent，派发 `explore`
+3. 否则如果存在未认领 intent，按“前沿最优先”选择一条派发 `explore`：在所有可认领的未结论 intent 中，优先选择 `priority` 更大的；`priority` 为空的 intent 按默认中值（`0.5`）参与比较，使未打分的历史 / bootstrap intent 仍可与打分 intent 排序；`priority` 相同或都为空时，退化为优先选择 `created_at` 更新的一条
 4. `reason` 的去重按“态势”做，而不是按总图变化做：首次只有在当前没有任何 open intent 时才触发；之后只有当前 Fact / Hint 数量增加，或项目从“存在 open intents”进入“没有 open intents”时，才重新触发
 5. 如果 `reason` 返回 `data.complete`，Dispatcher 调用 `POST /projects/{project_id}/complete`
 6. 如果 `reason` 没有返回 `data.complete` 且带 `intent`，Dispatcher 调用 `POST /projects/{project_id}/intents`

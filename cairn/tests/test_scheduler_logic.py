@@ -6,7 +6,7 @@ from cairn.dispatcher.models import ReasonCheckpoint, RunningTask
 from cairn.dispatcher.runtime.cancellation import TaskCancellation
 from cairn.dispatcher.scheduler.loop import DispatcherLoop
 from cairn.dispatcher.scheduler.worker_select import choose_worker
-from cairn.server.models import Fact, ProjectSummary
+from cairn.server.models import Fact, Intent, ProjectSummary
 
 from conftest import make_config, make_intent, make_project
 
@@ -149,6 +149,51 @@ def test_new_fact_dispatches_reason_before_unclaimed_explore_intent() -> None:
 
     assert loop._try_dispatch_project(_summary("proj_001", "active"))
     assert dispatched == [("reason", "facts:3->4")]
+
+
+def _open_intent(intent_id: str, created_at: str, priority: float | None) -> Intent:
+    return Intent(
+        id=intent_id,
+        from_=["f001"],
+        description=f"explore {intent_id}",
+        creator="reasoner",
+        worker=None,
+        priority=priority,
+        to=None,
+        created_at=created_at,
+    )
+
+
+def test_explore_selects_highest_priority_unclaimed_intent_over_newest() -> None:
+    loop = _loop()
+    loop.config = make_config()
+    loop.futures = {}
+    high = _open_intent("i_high", "2026-01-01T00:00:02Z", 0.8)
+    low = _open_intent("i_low", "2026-01-01T00:00:03Z", 0.2)
+    unscored_newest = _open_intent("i_none", "2026-01-01T00:00:09Z", None)
+    project = make_project(intents=[low, high, unscored_newest])
+    # Current situation matches the checkpoint, so reason does not re-trigger and
+    # dispatch falls through to explore selection.
+    loop.reason_checkpoints["proj_001"] = ReasonCheckpoint(
+        fact_count=3,
+        hint_count=1,
+        open_intent_count=3,
+    )
+    loop.container_manager = type("Containers", (), {"container_name": lambda _self, project_id: project_id})()
+    loop.client = type(
+        "Client",
+        (),
+        {
+            "get_project": lambda _self, _project_id: project,
+            "export_project": lambda _self, _project_id: "graph",
+        },
+    )()
+    captured: list[Intent] = []
+    loop._dispatch_reason = lambda *_args: captured.append("reason") or True  # type: ignore[arg-type]
+    loop._dispatch_explore = lambda _project, _graph, intent: captured.append(intent) or True
+
+    assert loop._try_dispatch_project(_summary("proj_001", "active"))
+    assert captured == [high]
 
 
 def test_initial_enabled_project_without_bootstrap_worker_dispatches_reason() -> None:

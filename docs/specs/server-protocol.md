@@ -134,6 +134,7 @@ to              # 结论 Fact 的 id，null 表示尚无结论
 description     # 意图描述
 creator         # 声明意图的消费者，创建时写入，不可变
 worker          # 执行者标识，语义随状态变化（见下方说明）
+priority        # 可选的探索优先级，0.0–1.0 的浮点数；null 表示未指定；数值越大越应优先探索
 last_heartbeat_at  # 最后一次心跳时间，仅尚无结论时有意义，永久保留，不清空
 created_at
 concluded_at    # 结论时间，null 表示尚无结论
@@ -481,7 +482,7 @@ Body：
 }
 ```
 
-`from` 为数组，至少包含一个 Fact id。`worker` 可为 `null` 或等于 `creator`；`null` 表示只声明不认领，等于 `creator` 表示声明并立即认领。多个 Fact 共同驱动同一次探索时，全部列入 `from`，完整保留因果关系。例如：
+`from` 为数组，至少包含一个 Fact id。`worker` 可为 `null` 或等于 `creator`；`null` 表示只声明不认领，等于 `creator` 表示声明并立即认领。`priority` 为可选字段，取值为 `0.0`–`1.0` 的浮点数，表示该探索方向相对于其他方向的价值，数值越大越应优先探索；省略或传 `null` 表示未指定优先级，超出 `[0.0, 1.0]` 返回 `422`。它只是消费者调度时的参考，服务端不据此改变图的因果语义。多个 Fact 共同驱动同一次探索时，全部列入 `from`，完整保留因果关系。例如：
 
 `from` 不能包含 `goal`。
 
@@ -654,7 +655,7 @@ Body：
 
 #### GET /projects/{project_id}/export?format=yaml
 
-返回项目图的 YAML 结构化快照，供消费者读取。不含 `last_heartbeat_at`。尚无结论的 Intent（`to=null`）出现在 YAML 中，`worker` 字段直接反映当前是否有消费者在处理。`project.reason` 不在导出中出现，因为它是项目级协调状态，不属于事实图。读取时服务端仍会执行超时清理，因此导出结果反映的是清理后的当前状态。`created_at` 和 `concluded_at` 按服务端当前时区格式化为 `YYYY-MM-DD HH:mm:ss`。
+返回项目图的 YAML 结构化快照，供消费者读取。不含 `last_heartbeat_at`。尚无结论的 Intent（`to=null`）出现在 YAML 中，`worker` 字段直接反映当前是否有消费者在处理。Intent 若设置了 `priority`，该字段也会出现在导出中，供消费者读图时判断探索优先级；未设置则省略该字段。`project.reason` 不在导出中出现，因为它是项目级协调状态，不属于事实图。读取时服务端仍会执行超时清理，因此导出结果反映的是清理后的当前状态。`created_at` 和 `concluded_at` 按服务端当前时区格式化为 `YYYY-MM-DD HH:mm:ss`。
 
 ```yaml
 project:

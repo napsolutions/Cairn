@@ -22,6 +22,7 @@ class Intent(BaseModel):
     description: str
     creator: str
     worker: str | None = None
+    priority: float | None = None
     last_heartbeat_at: str | None = None
     created_at: str
     concluded_at: str | None = None
@@ -114,6 +115,7 @@ class CreateIntentRequest(BaseModel):
     description: str
     creator: str
     worker: str | None = None
+    priority: float | None = None
 
     model_config = {"populate_by_name": True}
 
@@ -126,6 +128,15 @@ class CreateIntentRequest(BaseModel):
         if not text:
             raise ValueError("must not be empty")
         return text
+
+    @field_validator("priority")
+    @classmethod
+    def validate_priority(cls, value: float | None) -> float | None:
+        if value is None:
+            return None
+        if not 0.0 <= value <= 1.0:
+            raise ValueError("priority must be between 0.0 and 1.0")
+        return float(value)
 
     @field_validator("from_")
     @classmethod
