@@ -25,6 +25,7 @@ def make_config() -> DispatchConfig:
                 "bootstrap": {"timeout": 10, "conclude_timeout": 5},
                 "reason": {"timeout": 10, "max_intents": 3},
                 "explore": {"timeout": 10, "conclude_timeout": 5},
+                "verify": {"timeout": 10, "conclude_timeout": 5, "min_confidence": 0.5},
             },
             "container": {
                 "image": "test-image",
@@ -35,7 +36,7 @@ def make_config() -> DispatchConfig:
                 {
                     "name": "test-worker",
                     "type": "mock",
-                    "task_types": ["bootstrap", "reason", "explore"],
+                    "task_types": ["bootstrap", "reason", "explore", "verify"],
                     "max_running": 1,
                     "priority": 0,
                 }

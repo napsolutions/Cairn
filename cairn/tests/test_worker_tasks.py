@@ -6,7 +6,7 @@ from cairn.dispatcher.protocol.client import ApiResult
 from cairn.dispatcher.runtime.cancellation import TaskCancellation
 from cairn.dispatcher.runtime.process import ProcessResult
 from cairn.dispatcher.workers.health import HealthResult
-from cairn.dispatcher.tasks import bootstrap, explore, reason
+from cairn.dispatcher.tasks import bootstrap, explore, reason, verify
 
 from conftest import (
     FakeClient,
@@ -218,6 +218,152 @@ def test_explore_forwards_confidence_to_conclude(monkeypatch) -> None:
     assert outcome == "success"
     assert client.concluded == [("proj_001", "i001", "test-worker", "verified flag")]
     assert client.concluded_confidences == [0.8]
+
+
+def test_verify_concludes_verdict_fact_with_confidence(monkeypatch) -> None:
+    config = make_config()
+    # A verification intent points from the fact under scrutiny (f001).
+    intent = make_intent()
+    project = make_project(intents=[intent])
+    client = FakeClient(project)
+    containers = FakeContainerManager()
+    driver = FakeDriver()
+    lease = FakeLease()
+
+    monkeypatch.setattr(verify, "get_driver", lambda *_a, **_k: driver)
+    monkeypatch.setattr(verify.HeartbeatLease, "for_intent", _lease_factory(lease))
+    monkeypatch.setattr(
+        verify,
+        "_run_process",
+        lambda *_args, **_kwargs: ProcessResult(
+            0, '{"accepted":true,"data":{"description":"Confirmed f001: reproduced","confidence":0.95}}', ""
+        ),
+    )
+
+    outcome = verify.run_verify_task(
+        config,
+        client,
+        containers,
+        project,
+        "facts:\n- id: f001\n",
+        intent,
+        config.workers[0],
+        TaskCancellation(),
+    )
+
+    assert outcome == "success"
+    assert client.concluded == [("proj_001", "i001", "test-worker", "Confirmed f001: reproduced")]
+    assert client.concluded_confidences == [0.95]
+    # Only the execute phase ran; the graph snapshot is written for verify_execute.
+    assert len(containers.writes) == 1
+    assert "/verify_execute-" in containers.writes[0][1]
+
+
+def test_verify_renders_target_fact_into_prompt(monkeypatch) -> None:
+    config = make_config()
+    intent = make_intent()  # from f001, whose description is "known fact"
+    project = make_project(intents=[intent])
+    client = FakeClient(project)
+    containers = FakeContainerManager()
+    driver = FakeDriver()
+    lease = FakeLease()
+
+    monkeypatch.setattr(verify, "get_driver", lambda *_a, **_k: driver)
+    monkeypatch.setattr(verify.HeartbeatLease, "for_intent", _lease_factory(lease))
+    monkeypatch.setattr(
+        verify,
+        "_run_process",
+        lambda *_args, **_kwargs: ProcessResult(
+            0, '{"accepted":true,"data":{"description":"checked","confidence":0.4}}', ""
+        ),
+    )
+
+    outcome = verify.run_verify_task(
+        config,
+        client,
+        containers,
+        project,
+        "facts:\n- id: f001\n",
+        intent,
+        config.workers[0],
+        TaskCancellation(),
+    )
+
+    assert outcome == "success"
+    # The default verify prompt embeds the target fact id and its description so
+    # the worker re-checks the specific claim, not the intent label.
+    rendered = driver.execute_prompts[0]
+    assert "f001" in rendered
+    assert "known fact" in rendered
+
+
+def test_verify_parse_failure_uses_conclude_fallback(monkeypatch) -> None:
+    config = make_config()
+    intent = make_intent()
+    project = make_project(intents=[intent])
+    client = FakeClient(project)
+    containers = FakeContainerManager()
+    driver = FakeDriver()
+    lease = FakeLease()
+    results: Iterator[ProcessResult] = iter(
+        [
+            ProcessResult(0, "still re-checking the claim, not done yet.", ""),
+            ProcessResult(0, '{"accepted":true,"data":{"description":"Refuted f001","confidence":0.9}}', ""),
+        ]
+    )
+
+    monkeypatch.setattr(verify, "get_driver", lambda *_a, **_k: driver)
+    monkeypatch.setattr(verify.HeartbeatLease, "for_intent", _lease_factory(lease))
+    monkeypatch.setattr(verify, "_run_process", lambda *_args, **_kwargs: next(results))
+
+    outcome = verify.run_verify_task(
+        config,
+        client,
+        containers,
+        project,
+        "facts:\n- id: f001\n",
+        intent,
+        config.workers[0],
+        TaskCancellation(),
+    )
+
+    assert outcome == "success"
+    assert client.concluded == [("proj_001", "i001", "test-worker", "Refuted f001")]
+    assert client.concluded_confidences == [0.9]
+    assert len(containers.writes) == 2
+    assert "/verify_execute-" in containers.writes[0][1]
+    assert "/verify_conclude-" in containers.writes[1][1]
+    assert len(driver.conclude_prompts) == 1
+
+
+def test_verify_healthcheck_failure_releases_claim(monkeypatch) -> None:
+    config = make_config()
+    config.runtime.worker_healthcheck = "startup_and_task"
+    intent = make_intent()
+    project = make_project(intents=[intent])
+    client = FakeClient(project)
+    containers = FakeContainerManager()
+    lease = FakeLease()
+
+    driver = FakeDriver()
+    driver.health = HealthResult(ok=False, status=401, detail="unauthorized")
+    monkeypatch.setattr(verify, "get_driver", lambda *_a, **_k: driver)
+    monkeypatch.setattr(verify.HeartbeatLease, "for_intent", _lease_factory(lease))
+
+    outcome = verify.run_verify_task(
+        config,
+        client,
+        containers,
+        project,
+        "graph",
+        intent,
+        config.workers[0],
+        TaskCancellation(),
+    )
+
+    assert outcome == "unhealthy"
+    assert client.released == [("proj_001", "i001", "test-worker")]
+    assert containers.writes == []
 
 
 def test_explore_healthcheck_failure_releases_claim(monkeypatch) -> None:

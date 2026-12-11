@@ -10,7 +10,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
-TaskType = Literal["reason", "explore", "bootstrap"]
+TaskType = Literal["reason", "explore", "bootstrap", "verify"]
 WorkerType = Literal["claudecode", "codex", "pi", "mock"]
 CompletedAction = Literal["remove", "stop"]
 WorkerHealthcheckMode = Literal["startup_and_task", "startup_only", "disabled"]
@@ -43,6 +43,8 @@ DEFAULT_PROMPT_REQUIRED_TOKENS: dict[str, tuple[str, ...]] = {
     "explore_conclude.md": ("{graph_yaml}", "{intent_id}", "{intent_description}"),
     "bootstrap.md": ("{origin}", "{goal}", "{hints}"),
     "bootstrap_conclude.md": ("{origin}", "{goal}", "{hints}"),
+    "verify.md": ("{graph_yaml}", "{intent_id}", "{fact_id}", "{fact_description}"),
+    "verify_conclude.md": ("{graph_yaml}", "{intent_id}", "{fact_id}", "{fact_description}"),
 }
 
 PROMPT_REQUIRED_TOKENS_BY_GROUP: dict[str, dict[str, tuple[str, ...]]] = {
@@ -52,6 +54,8 @@ PROMPT_REQUIRED_TOKENS_BY_GROUP: dict[str, dict[str, tuple[str, ...]]] = {
         "explore_conclude.md": ("{intent_id}",),
         "bootstrap.md": ("{origin}", "{goal}", "{hints}"),
         "bootstrap_conclude.md": ("{origin}", "{goal}", "{hints}"),
+        "verify.md": ("{intent_id}",),
+        "verify_conclude.md": ("{intent_id}",),
     }
 }
 
@@ -60,6 +64,8 @@ MOCK_ALLOWED_OUTCOMES: dict[str, frozenset[str]] = {
     "reason": frozenset({"complete", "intent", "noop", "rejected", "invalid_json", "invalid_payload", "command_fail"}),
     "explore_execute": frozenset({"fact", "rejected", "invalid_json", "invalid_payload", "command_fail"}),
     "explore_conclude": frozenset({"fact", "rejected", "invalid_json", "invalid_payload", "command_fail"}),
+    "verify_execute": frozenset({"fact", "rejected", "invalid_json", "invalid_payload", "command_fail"}),
+    "verify_conclude": frozenset({"fact", "rejected", "invalid_json", "invalid_payload", "command_fail"}),
     "bootstrap": frozenset({"complete", "fact", "rejected", "invalid_json", "invalid_payload", "command_fail"}),
     "bootstrap_conclude": frozenset({"fact", "rejected", "invalid_json", "invalid_payload", "command_fail"}),
 }
@@ -92,6 +98,26 @@ MOCK_DEFAULT_BEHAVIOR: dict[str, dict[str, Any]] = {
         },
     },
     "explore_conclude": {
+        "delay": [0.05, 0.3],
+        "outcomes": {
+            "fact": "1.0",
+            "rejected": "0.0",
+            "invalid_json": "0.0",
+            "invalid_payload": "0.0",
+            "command_fail": "0.0",
+        },
+    },
+    "verify_execute": {
+        "delay": [0.05, 0.3],
+        "outcomes": {
+            "fact": "1.0",
+            "rejected": "0.0",
+            "invalid_json": "0.0",
+            "invalid_payload": "0.0",
+            "command_fail": "0.0",
+        },
+    },
+    "verify_conclude": {
         "delay": [0.05, 0.3],
         "outcomes": {
             "fact": "1.0",
@@ -144,10 +170,23 @@ class BootstrapTaskConfig(BaseModel):
     conclude_timeout: int = Field(gt=0)
 
 
+class VerifyTaskConfig(BaseModel):
+    timeout: int = Field(gt=0)
+    conclude_timeout: int = Field(gt=0)
+    # Facts whose confidence is set and strictly below this threshold are
+    # candidates for a verification re-check. A fact with no confidence is left
+    # alone (it was never scored), and so is anything at or above the threshold.
+    min_confidence: float = Field(gt=0.0, le=1.0, default=0.5)
+
+
 class TasksConfig(BaseModel):
     bootstrap: BootstrapTaskConfig
     reason: ReasonTaskConfig
     explore: ExploreTaskConfig
+    # Optional: verification only runs when this is configured and at least one
+    # worker declares the "verify" task type, so existing deployments are
+    # unaffected until they opt in.
+    verify: VerifyTaskConfig | None = None
 
 
 class ContainerConfig(BaseModel):

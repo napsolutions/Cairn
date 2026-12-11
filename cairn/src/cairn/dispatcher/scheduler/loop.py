@@ -22,6 +22,7 @@ from cairn.dispatcher.workers.registry import get_driver
 from cairn.dispatcher.tasks.bootstrap import run_bootstrap_task
 from cairn.dispatcher.tasks.explore import run_explore_task
 from cairn.dispatcher.tasks.reason import run_reason_task
+from cairn.dispatcher.tasks.verify import run_verify_task
 from cairn.server.models import Intent, ProjectDetail, ProjectSummary
 
 LOG = logging.getLogger(__name__)
@@ -33,6 +34,10 @@ REJECTED_RETRY_AFTER_SECONDS = 5
 DEFAULT_INTENT_PRIORITY = 0.5
 BOOTSTRAP_INTENT_DESCRIPTION = "bootstrap"
 BOOTSTRAP_INTENT_CREATOR = "dispatcher.bootstrap"
+# Reserved creator for intents the dispatcher opens to re-check a thin fact. A
+# verification intent always points from the single fact under scrutiny; its
+# conclusion is a new fact (the verdict), so the graph stays append-only.
+VERIFY_INTENT_CREATOR = "dispatcher.verify"
 
 
 @dataclass(slots=True)
@@ -307,6 +312,7 @@ class DispatcherLoop:
             and intent.worker is None
             and intent.id not in running_intent_ids
             and not self._is_bootstrap_intent(intent)
+            and not self._is_verify_intent(intent)
         ]
         if running_intent_ids and not unclaimed_intents:
             self._log_changed(
@@ -320,6 +326,8 @@ class DispatcherLoop:
             best = max(unclaimed_intents, key=self._intent_frontier_key)
             export_yaml = self.client.export_project(summary.id)
             return self._dispatch_explore(project, export_yaml, best)
+        if self._verify_enabled() and self._dispatch_verification(project):
+            return True
         if project.project.reason is not None:
             self._log_changed(
                 f"{skip_scope}:reason_claimed",
@@ -548,6 +556,65 @@ class DispatcherLoop:
         LOG.info("dispatched explore project=%s intent=%s worker=%s", project.project.id, intent.id, worker.name)
         return True
 
+    def _dispatch_verify(self, project: ProjectDetail, export_yaml: str, intent: Intent) -> bool:
+        selection = self._select_worker(project.project.id, "verify")
+        worker = selection.worker
+        if worker is None:
+            self._log_changed(
+                f"project:{project.project.id}:worker:verify",
+                logging.INFO,
+                "no worker available for verify project=%s intent=%s blocked_busy=%s blocked_unhealthy=%s blocked_rejected=%s",
+                project.project.id,
+                intent.id,
+                selection.blocked_busy,
+                selection.blocked_unhealthy,
+                selection.blocked_rejected,
+            )
+            return False
+        self._clear_log_state(f"project:{project.project.id}:worker:verify")
+        claim = self.client.heartbeat(project.project.id, intent.id, worker.name)
+        if claim.status_code in (403, 409):
+            level = logging.INFO if claim.status_code == 403 else logging.WARNING
+            LOG.log(
+                level,
+                "verify claim failed project=%s intent=%s worker=%s status=%s",
+                project.project.id,
+                intent.id,
+                worker.name,
+                claim.status_code,
+            )
+            return False
+        if not claim.ok:
+            LOG.warning(
+                "verify claim failed project=%s intent=%s worker=%s status=%s",
+                project.project.id,
+                intent.id,
+                worker.name,
+                claim.status_code,
+            )
+            return False
+        try:
+            future = self.executor.submit(
+                run_verify_task,
+                self.config,
+                self.client,
+                self.container_manager,
+                project,
+                export_yaml,
+                intent,
+                worker,
+                cancellation := TaskCancellation(),
+            )
+        except Exception:
+            LOG.exception("failed to submit verify task project=%s intent=%s worker=%s", project.project.id, intent.id, worker.name)
+            self._best_effort_release(project.project.id, intent.id, worker.name)
+            return False
+        self.futures[future] = RunningTask(project.project.id, "verify", worker.name, cancellation, intent_id=intent.id)
+        self.runtime_project_ids.add(project.project.id)
+        self._clear_project_log_state(project.project.id)
+        LOG.info("dispatched verify project=%s intent=%s worker=%s", project.project.id, intent.id, worker.name)
+        return True
+
     def _select_worker(self, project_id: str, task_type: str) -> WorkerSelection:
         now = time.time()
         candidates: list[WorkerConfig] = []
@@ -641,6 +708,13 @@ class DispatcherLoop:
             if task.project_id == project_id and task.task_type == "explore" and task.intent_id is not None
         }
 
+    def _project_running_verify_intents(self, project_id: str) -> set[str]:
+        return {
+            task.intent_id
+            for task in self.futures.values()
+            if task.project_id == project_id and task.task_type == "verify" and task.intent_id is not None
+        }
+
     def _running_project_count(self, summaries: list[ProjectSummary]) -> int:
         active_ids = {summary.id for summary in summaries if summary.status == "active"}
         return len(self.runtime_project_ids & active_ids)
@@ -711,6 +785,98 @@ class DispatcherLoop:
             return None
         intent = Intent.model_validate(response.data)
         LOG.info("created bootstrap intent project=%s intent=%s", project_id, intent.id)
+        return intent
+
+    def _verify_enabled(self) -> bool:
+        return self.config.tasks.verify is not None and any(
+            "verify" in worker.task_types for worker in self.config.workers
+        )
+
+    def _is_verify_intent(self, intent: Intent) -> bool:
+        return intent.creator == VERIFY_INTENT_CREATOR and len(intent.from_) == 1
+
+    def _dispatch_verification(self, project: ProjectDetail) -> bool:
+        """Re-check one thin fact: reuse an open verify intent, else open a new one.
+
+        Runs only when the explore frontier for the project is empty, so
+        verification fills otherwise-idle capacity rather than competing with
+        forward progress. At most one verification is in flight per project.
+        """
+        project_id = project.project.id
+        running_verify = self._project_running_verify_intents(project_id)
+        open_verify = [
+            intent
+            for intent in project.intents
+            if self._is_verify_intent(intent)
+            and intent.to is None
+            and intent.worker is None
+            and intent.id not in running_verify
+        ]
+        if open_verify:
+            open_verify.sort(key=lambda intent: (intent.created_at, intent.id))
+            export_yaml = self.client.export_project(project_id)
+            return self._dispatch_verify(project, export_yaml, open_verify[0])
+        # A verification is already claimed or running for this project; don't
+        # pile on a second one.
+        if running_verify or any(
+            self._is_verify_intent(intent) and intent.to is None for intent in project.intents
+        ):
+            return False
+        target = self._select_verify_target(project)
+        if target is None:
+            return False
+        intent = self._create_verify_intent(project_id, target.id)
+        if intent is None:
+            return False
+        export_yaml = self.client.export_project(project_id)
+        return self._dispatch_verify(project, export_yaml, intent)
+
+    def _select_verify_target(self, project: ProjectDetail):
+        verify_config = self.config.tasks.verify
+        if verify_config is None:
+            return None
+        threshold = verify_config.min_confidence
+        verify_intents = [intent for intent in project.intents if self._is_verify_intent(intent)]
+        already_verified = {intent.from_[0] for intent in verify_intents if intent.from_}
+        verdict_fact_ids = {intent.to for intent in verify_intents if intent.to is not None}
+        candidates = [
+            fact
+            for fact in project.facts
+            if fact.id not in ("origin", "goal")
+            and fact.confidence is not None
+            and fact.confidence < threshold
+            and fact.id not in already_verified
+            and fact.id not in verdict_fact_ids
+        ]
+        if not candidates:
+            return None
+        # Weakest first (lowest confidence), oldest id as a stable tie-break.
+        return min(candidates, key=lambda fact: (fact.confidence, fact.id))
+
+    def _create_verify_intent(self, project_id: str, fact_id: str) -> Intent | None:
+        response = self.client.create_intent(
+            project_id,
+            [fact_id],
+            f"verify {fact_id}",
+            VERIFY_INTENT_CREATOR,
+        )
+        if response.status_code == 403:
+            LOG.info("project became inactive before verify intent create project=%s fact=%s", project_id, fact_id)
+            return None
+        if not response.ok:
+            LOG.warning(
+                "verify intent write failed project=%s fact=%s status=%s body=%s",
+                project_id,
+                fact_id,
+                response.status_code,
+                response.text,
+            )
+            return None
+        if not isinstance(response.data, dict):
+            LOG.warning("verify intent create returned empty body project=%s fact=%s", project_id, fact_id)
+            return None
+        intent = Intent.model_validate(response.data)
+        LOG.info("created verify intent project=%s fact=%s intent=%s", project_id, fact_id, intent.id)
         return intent
 
     def _reason_trigger(self, project: ProjectDetail) -> str | None:
