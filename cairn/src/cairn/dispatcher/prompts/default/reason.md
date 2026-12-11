@@ -27,6 +27,11 @@ If Goal has not been satisfied and no new intent should currently be proposed, r
 {"accepted": true, "data": {}}
 ```
 
+You may also re-score existing open intents whose priority no longer reflects the current situation, on its own or together with new intents:
+```json
+{"accepted": true, "data": {"reprioritize": [{"id": "i007", "priority": 0.1}, {"id": "i009", "priority": 0.9}]}}
+```
+
 ## Rules
 - First determine whether the facts already satisfy Goal. If they do, `data.complete.from` must come from `Valid facts`, and `data.complete.description` must explain why the currently confirmed results are sufficient to prove that Goal has been achieved.
 - If Goal is not satisfied, reflect on why it has not been reached, whether the task has drifted into the wrong direction, and whether a correct Intent should be proposed to course-correct.
@@ -38,6 +43,7 @@ If Goal has not been satisfied and no new intent should currently be proposed, r
 - An Intent may originate from multiple facts.
 - Different intents should cover different exploration dimensions and avoid duplication or heavy overlap.
 - Give each proposed intent a `priority`: a number between 0.0 and 1.0 expressing how promising this direction is relative to the others, where higher means it should be explored sooner. Workers pick up the highest-priority unclaimed intent first, so reserve high values (close to 1.0) for the directions most likely to advance Goal, and low values for speculative or fallback directions. `priority` is optional; if you omit it the direction is treated as medium priority.
+- If new facts make a previously declared, still-open intent more or less promising, include it in `reprioritize` with its `id` (from `Open Intents`) and an updated `priority` in `[0.0, 1.0]`. Only reference intents that appear in `Open Intents`; concluded intents cannot be re-scored. Use this to keep the frontier ordering current instead of letting stale priorities decide what gets explored next.
 
 ## Context
 ### Graph

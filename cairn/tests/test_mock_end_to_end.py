@@ -89,6 +89,14 @@ class InProcessClient:
             {"from": from_ids, "description": description, "creator": creator, "worker": None, "priority": priority},
         )
 
+    def set_intent_priority(self, project_id: str, intent_id: str, priority: float | None) -> ApiResult:
+        response = self.http.put(
+            f"/projects/{project_id}/intents/{intent_id}/priority",
+            json={"priority": priority},
+        )
+        data = response.json() if response.headers.get("content-type", "").startswith("application/json") else None
+        return ApiResult(response.status_code, data, response.text)
+
     def _post(self, path: str, payload: dict[str, Any]) -> ApiResult:
         response = self.http.post(path, json=payload)
         data = response.json() if response.headers.get("content-type", "").startswith("application/json") else None

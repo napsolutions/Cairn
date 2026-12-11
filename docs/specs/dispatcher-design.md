@@ -364,6 +364,7 @@ dispatcher/
 - 如果 `{open_intents}` 为空，说明当前图里没有任何进行中的探索；此时若没有 `data.complete`，则必须返回 `intent`
 - 如果 `{open_intents}` 非空，且没有 `data.complete`，则允许不返回 `intent`
 - 每个提出的 intent 可以带一个可选的 `priority`（`0.0`–`1.0` 的浮点数），表示该方向相对其他方向的价值，越大越应优先探索；Dispatcher 据此对未认领 intent 做“前沿最优先”的 `explore` 选择。`priority` 可省略，超出 `[0.0, 1.0]` 视为非法结果，本次 `reason` 作废，不写图
+- `reason` 还可以返回一个可选的 `reprioritize` 数组，对已经声明但尚未结论的 open intent 重新打分，每项形如 `{"id": "i007", "priority": 0.1}`。它可以单独出现（本轮不提新 intent），也可以和 `intents` 同时出现，但不能和 `complete` 并存。Dispatcher 对每一项调用 `PUT /projects/{project_id}/intents/{intent_id}/priority`；项目已非 `active`（403）视为正常停止，目标 intent 不存在或已结论（404 / 409）按失败竞争跳过，只记日志。这样 `reason` 可以随图增长动态修正前沿优先级，而不是只依赖 intent 创建时的初始打分。`reprioritize` 为非法结构时本次 `reason` 作废，不写图
 
 #### 接口映射
 
@@ -373,6 +374,7 @@ dispatcher/
 | --- | --- | --- |
 | `data.complete` 存在 | 调用 `POST /projects/{project_id}/complete` | `worker` 使用当前执行该任务的 `workers[].name` |
 | `data.complete` 不存在，且带 `intent` | 调用 `POST /projects/{project_id}/intents` | `creator` 使用当前 Worker 名；`worker` 固定写 `null` |
+| `data` 带 `reprioritize` | 对每项调用 `PUT /projects/{project_id}/intents/{intent_id}/priority` | 可与 `intents` 同时出现；不与 `complete` 并存；404 / 409 跳过 |
 | `data` 为空对象 | 不写图 | 不写 Fact / Intent / Complete |
 
 写回失败的日志语义：

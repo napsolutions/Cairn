@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 
 from cairn.server.db import get_conn
 from cairn.server.models import (
@@ -8,10 +8,12 @@ from cairn.server.models import (
     Fact,
     HeartbeatRequest,
     Intent,
+    UpdateIntentPriorityRequest,
 )
 from cairn.server.services import (
     check_project_active,
     get_claimable_open_intent_or_404,
+    get_intent_or_404,
     get_releasable_open_intent_or_404,
     intent_to_model,
     next_fact_id,
@@ -86,6 +88,29 @@ def heartbeat(project_id: str, intent_id: str, body: HeartbeatRequest):
         conn.execute(
             "UPDATE intents SET worker = ?, last_heartbeat_at = ? WHERE id = ? AND project_id = ?",
             (body.worker, now, intent_id, project_id),
+        )
+
+        updated = conn.execute(
+            "SELECT * FROM intents WHERE id = ? AND project_id = ?",
+            (intent_id, project_id),
+        ).fetchone()
+        return intent_to_model(conn, updated, project_id)
+
+
+@router.put(
+    "/projects/{project_id}/intents/{intent_id}/priority",
+    response_model=Intent,
+)
+def update_priority(project_id: str, intent_id: str, body: UpdateIntentPriorityRequest):
+    with get_conn() as conn:
+        check_project_active(conn, project_id)
+        row = get_intent_or_404(conn, project_id, intent_id)
+        if row["to_fact_id"] is not None:
+            raise HTTPException(409, "Intent already concluded")
+
+        conn.execute(
+            "UPDATE intents SET priority = ? WHERE id = ? AND project_id = ?",
+            (body.priority, intent_id, project_id),
         )
 
         updated = conn.execute(
