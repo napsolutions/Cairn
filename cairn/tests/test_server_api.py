@@ -71,6 +71,52 @@ def test_intent_creation_rejects_out_of_range_priority(client: TestClient) -> No
     assert response.status_code == 422
 
 
+def test_update_priority_sets_and_clears_on_open_intent(client: TestClient) -> None:
+    project_id = _create_project(client)
+    client.post(
+        f"/projects/{project_id}/intents",
+        json={"from": ["origin"], "description": "investigate", "creator": "reasoner", "priority": 0.3},
+    )
+
+    response = client.put(f"/projects/{project_id}/intents/i001/priority", json={"priority": 0.9})
+    assert response.status_code == 200
+    assert response.json()["priority"] == 0.9
+
+    response = client.put(f"/projects/{project_id}/intents/i001/priority", json={"priority": None})
+    assert response.status_code == 200
+    assert response.json()["priority"] is None
+
+
+def test_update_priority_rejects_concluded_intent(client: TestClient) -> None:
+    project_id = _create_project(client)
+    client.post(
+        f"/projects/{project_id}/intents",
+        json={"from": ["origin"], "description": "investigate", "creator": "reasoner"},
+    )
+    client.post(f"/projects/{project_id}/intents/i001/heartbeat", json={"worker": "explorer"})
+    client.post(
+        f"/projects/{project_id}/intents/i001/conclude",
+        json={"worker": "explorer", "description": "done"},
+    )
+
+    response = client.put(f"/projects/{project_id}/intents/i001/priority", json={"priority": 0.5})
+    assert response.status_code == 409
+
+
+def test_update_priority_rejects_missing_intent_and_bad_range(client: TestClient) -> None:
+    project_id = _create_project(client)
+    client.post(
+        f"/projects/{project_id}/intents",
+        json={"from": ["origin"], "description": "investigate", "creator": "reasoner"},
+    )
+
+    missing = client.put(f"/projects/{project_id}/intents/i999/priority", json={"priority": 0.5})
+    assert missing.status_code == 404
+
+    bad_range = client.put(f"/projects/{project_id}/intents/i001/priority", json={"priority": 2.0})
+    assert bad_range.status_code == 422
+
+
 def test_project_workflow_create_conclude_complete_and_reopen(client: TestClient) -> None:
     project_id = _create_project(client)
 

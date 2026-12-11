@@ -533,6 +533,24 @@ Body：
 
 ---
 
+#### PUT /projects/{project_id}/intents/{intent_id}/priority
+
+更新一条尚无结论 Intent 的 `priority`。`priority` 只是消费者调度时参考的探索优先级，不属于图的因果语义，因此不要求持有 claim：任意消费者都可以调整一条 open intent 的优先级。取值为 `0.0`–`1.0` 的浮点数，`null` 表示清空优先级，超出 `[0.0, 1.0]` 返回 `422`。该接口属于探索写操作，仅 `active` 项目允许；`stopped` 或 `completed` 返回 403。若 Intent 已结论（`to` 不为 null），返回 409，已结论 Intent 的优先级不可再改；若 Intent 不存在返回 404。
+
+这条接口让 `reason` 这类全局判断可以随着图的增长，重新给已经声明但尚未结论的探索方向打分，使“前沿最优先”的调度始终反映最新态势，而不是只依赖 intent 创建时的初始打分。
+
+Body：
+
+```json
+{
+  "priority": 0.9
+}
+```
+
+响应：更新后的 Intent 对象。
+
+---
+
 #### POST /projects/{project_id}/intents/{intent_id}/conclude
 
 探索结束，产出新 Fact 并将 Intent 结论落定。原子操作。仅对尚无结论的 Intent 有效。claim 规则与 heartbeat 相同：未认领可直接 conclude；由当前 `worker` conclude；若被其他消费者占用且未超时，返回 409。Conclude 属于探索写操作，仅 `active` 项目允许；`stopped` 或 `completed` 返回 403。

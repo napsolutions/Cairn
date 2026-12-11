@@ -115,6 +115,7 @@ class FakeClient:
     completed: list[tuple[str, list[str], str, str]] = field(default_factory=list)
     created_intents: list[tuple[str, list[str], str, str]] = field(default_factory=list)
     created_intent_priorities: list[float | None] = field(default_factory=list)
+    reprioritized: list[tuple[str, str, float | None]] = field(default_factory=list)
     released: list[tuple[str, str, str]] = field(default_factory=list)
     released_reasons: list[tuple[str, str]] = field(default_factory=list)
 
@@ -140,6 +141,10 @@ class FakeClient:
         self.created_intents.append((project_id, from_ids, description, creator))
         self.created_intent_priorities.append(priority)
         return ApiResult(201, {})
+
+    def set_intent_priority(self, project_id: str, intent_id: str, priority: float | None) -> ApiResult:
+        self.reprioritized.append((project_id, intent_id, priority))
+        return ApiResult(200, {})
 
     def release(self, project_id: str, intent_id: str, worker: str) -> ApiResult:
         self.released.append((project_id, intent_id, worker))
