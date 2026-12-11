@@ -9,8 +9,9 @@ import threading
 import docker
 from docker.errors import APIError, DockerException, NotFound
 from docker.models.containers import Container
+from docker.types import Mount
 
-from cairn.dispatcher.config import ContainerConfig
+from cairn.dispatcher.config import ContainerConfig, MountConfig
 from cairn.dispatcher.runtime.process import ManagedProcess
 
 LOG = logging.getLogger(__name__)
@@ -55,6 +56,7 @@ class ContainerManager:
                 name=name,
                 network_mode=self._config.network_mode,
                 cap_add=self._config.cap_add or None,
+                mounts=self._build_mounts(self._config.mounts),
             )
             LOG.info("created container project=%s container=%s", project_id, name)
             return name
@@ -228,6 +230,15 @@ class ContainerManager:
         if container is None:
             raise RuntimeError(f"container not found: {name}")
         return container
+
+    @staticmethod
+    def _build_mounts(mounts: list[MountConfig]) -> list[Mount] | None:
+        if not mounts:
+            return None
+        return [
+            Mount(target=mount.target, source=mount.source, type="bind", read_only=mount.read_only)
+            for mount in mounts
+        ]
 
     @staticmethod
     def _is_name_conflict(exc: APIError) -> bool:

@@ -955,11 +955,22 @@ codex exec resume "{session}" --dangerously-bypass-approvals-and-sandbox --model
 | `container.image` | 是 | 项目容器镜像 |
 | `container.network_mode` | 是 | 项目容器网络模式 |
 | `container.completed_action` | 是 | 项目 completed 后对容器的处理方式 |
+| `container.cap_add` | 否 | 追加给项目容器的 Linux capability 列表，默认空 |
+| `container.mounts` | 否 | 绑定挂载列表；默认空。每一项把宿主机目录挂入每个项目容器，典型用途是样本注入（如把样本目录只读挂到 `/samples`，由项目的 origin fact 指向 `target/<hash>`） |
 
 `container.completed_action` 可选值：
 
 - `remove`：项目 completed 后删除容器
 - `stop`：项目 completed 后只停止容器，保留现场
+
+`container.mounts[*]` 字段：
+
+- `source`：宿主机绝对路径（必填）
+- `target`：容器内绝对路径（必填），不能是 `/`，且各挂载项的 `target` 必须唯一
+- `read_only`：是否只读，默认 `true`（样本注入应保持只读，避免宿主机样本被修改或加密）
+- `source` 与 `target` 都必须是绝对路径且不含 `..`
+- 挂载在容器创建时生效；已在运行的项目容器沿用其创建时的挂载，配置新增挂载需容器重建后才生效
+- 仅 `runtime.execution: container` 适用；`local` 模式下 Worker 直接在宿主机运行，没有容器挂载的概念
 
 实现约定：
 
@@ -1042,6 +1053,10 @@ container:
   image: "tmp:latest"
   network_mode: "host"
   completed_action: "stop"  # options: "remove" | "stop"
+  mounts:                   # optional bind mounts, e.g. sample ingress
+    - source: "/srv/malware/samples"
+      target: "/samples"
+      read_only: true
 
 common_env:
   TSEC_BASE_URL: "http://<SERVER_HOST>/api"

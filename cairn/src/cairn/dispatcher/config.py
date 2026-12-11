@@ -189,11 +189,51 @@ class TasksConfig(BaseModel):
     verify: VerifyTaskConfig | None = None
 
 
+class MountConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # A read-only-by-default bind mount from the docker host into every project
+    # container. The primary use is sample ingress for analysis workloads: point
+    # `source` at a host directory of inputs (e.g. malware samples) and reference
+    # `target` from the project's origin fact. Mounts apply at container creation;
+    # an already-running project container keeps the mounts it was created with.
+    source: str
+    target: str
+    read_only: bool = True
+
+    @field_validator("source", "target")
+    @classmethod
+    def validate_absolute_path(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("mount paths must not be empty")
+        if not stripped.startswith("/"):
+            raise ValueError(f"mount path must be absolute: {value}")
+        if ".." in stripped.split("/"):
+            raise ValueError(f"mount path must not contain '..': {value}")
+        return stripped
+
+    @field_validator("target")
+    @classmethod
+    def validate_target_not_root(cls, value: str) -> str:
+        if value == "/":
+            raise ValueError("mount target must not be '/'")
+        return value
+
+
 class ContainerConfig(BaseModel):
     image: str
     network_mode: str
     completed_action: CompletedAction
     cap_add: list[str] = Field(default_factory=list)
+    mounts: list[MountConfig] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_unique_targets(self) -> "ContainerConfig":
+        targets = [mount.target for mount in self.mounts]
+        if len(set(targets)) != len(targets):
+            raise ValueError("container mount targets must be unique")
+        return self
 
 
 class LocalConfig(BaseModel):
