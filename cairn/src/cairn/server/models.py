@@ -162,6 +162,19 @@ class HeartbeatRequest(BaseModel):
         return text
 
 
+class UpdateIntentPriorityRequest(BaseModel):
+    priority: float | None = None
+
+    @field_validator("priority")
+    @classmethod
+    def validate_priority(cls, value: float | None) -> float | None:
+        if value is None:
+            return None
+        if not 0.0 <= value <= 1.0:
+            raise ValueError("priority must be between 0.0 and 1.0")
+        return float(value)
+
+
 class ReasonClaimRequest(BaseModel):
     worker: str
     trigger: str

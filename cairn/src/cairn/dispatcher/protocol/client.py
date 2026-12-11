@@ -141,6 +141,13 @@ class CairnClient:
             },
         )
 
+    def set_intent_priority(self, project_id: str, intent_id: str, priority: float | None) -> ApiResult:
+        return self._request_json(
+            "PUT",
+            f"/projects/{project_id}/intents/{intent_id}/priority",
+            json={"priority": priority},
+        )
+
     def _request_json(self, method: str, path: str, json: dict[str, Any]) -> ApiResult:
         try:
             response = self._session().request(

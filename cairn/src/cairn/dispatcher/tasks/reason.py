@@ -30,6 +30,59 @@ from cairn.server.models import ProjectDetail
 LOG = logging.getLogger(__name__)
 
 
+def _apply_reprioritizations(
+    client: CairnClient,
+    project_id: str,
+    worker_name: str,
+    reprioritize: list[dict],
+) -> tuple[int, bool]:
+    """Apply priority updates to existing open intents.
+
+    Returns (applied_count, project_inactive). A 403 means the project left
+    ``active``; the caller treats that as a benign stop, not a failure. Missing
+    or concluded intents (404/409) are skipped like lost races.
+    """
+    applied = 0
+    for update in reprioritize:
+        response = client.set_intent_priority(project_id, update["id"], update["priority"])
+        if response.status_code == 403:
+            LOG.info(
+                "project became inactive during reason reprioritize project=%s worker=%s applied=%s",
+                project_id,
+                worker_name,
+                applied,
+            )
+            return applied, True
+        if response.status_code in (404, 409):
+            LOG.info(
+                "reason reprioritize skipped project=%s worker=%s intent=%s status=%s",
+                project_id,
+                worker_name,
+                update["id"],
+                response.status_code,
+            )
+            continue
+        if not response.ok:
+            LOG.warning(
+                "reason reprioritize write failed project=%s worker=%s intent=%s status=%s body=%s",
+                project_id,
+                worker_name,
+                update["id"],
+                response.status_code,
+                response.text,
+            )
+            continue
+        applied += 1
+        LOG.info(
+            "reason reprioritized intent project=%s worker=%s intent=%s priority=%s",
+            project_id,
+            worker_name,
+            update["id"],
+            update["priority"],
+        )
+    return applied, False
+
+
 def run_reason_task(
     config: DispatchConfig,
     client: CairnClient,
@@ -86,6 +139,7 @@ def run_reason_task(
                 "from": intent.from_,
                 "description": intent.description,
                 "worker": intent.worker,
+                "priority": intent.priority,
             }
             for intent in project.intents
             if intent.to is None
@@ -176,7 +230,7 @@ def run_reason_task(
         try:
             model_output = driver.extract_response_text(result.stdout, result.stderr)
             payload = parse_json_output(model_output)
-            kind, data = validate_reason_payload(
+            kind, data, reprioritize = validate_reason_payload(
                 payload, open_intents_empty=not open_intents, max_intents=config.tasks.reason.max_intents,
             )
         except Exception as exc:
@@ -257,16 +311,20 @@ def run_reason_task(
                     intent_data["from"],
                     intent_data["description"],
                 )
+            applied, inactive = _apply_reprioritizations(client, project.project.id, worker.name, reprioritize)
+            if inactive:
+                return "success"
             LOG.info(
-                "reason finished project=%s worker=%s created_intents=%s/%s execute_ms=%s total_ms=%s",
+                "reason finished project=%s worker=%s created_intents=%s/%s reprioritized=%s execute_ms=%s total_ms=%s",
                 project.project.id,
                 worker.name,
                 created,
                 len(data),
+                applied,
                 execute_ms,
                 total_ms,
             )
-            if created == 0:
+            if created == 0 and applied == 0:
                 LOG.warning(
                     "reason created no intents project=%s worker=%s attempted=%s execute_ms=%s total_ms=%s",
                     project.project.id,
@@ -277,10 +335,14 @@ def run_reason_task(
                 )
                 return "failed"
             return "success"
+        applied, inactive = _apply_reprioritizations(client, project.project.id, worker.name, reprioritize)
+        if inactive:
+            return "success"
         LOG.info(
-            "reason finished without graph change project=%s worker=%s execute_ms=%s total_ms=%s",
+            "reason finished without new intents project=%s worker=%s reprioritized=%s execute_ms=%s total_ms=%s",
             project.project.id,
             worker.name,
+            applied,
             execute_ms,
             total_ms,
         )

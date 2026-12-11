@@ -59,12 +59,37 @@ def _looks_like_explore_data(payload: dict[str, Any]) -> bool:
     return isinstance(payload, dict) and set(payload) == {"description"}
 
 
+def _validate_priority_value(value: Any, label: str) -> None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"invalid priority {label}")
+    if not 0.0 <= float(value) <= 1.0:
+        raise ValueError(f"priority out of range {label}")
+
+
+def _parse_reprioritize(data: dict[str, Any]) -> list[dict[str, Any]]:
+    raw = data.get("reprioritize")
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ValueError("reprioritize must be an array")
+    updates: list[dict[str, Any]] = []
+    for i, item in enumerate(raw):
+        if not isinstance(item, dict) or "id" not in item or "priority" not in item:
+            raise ValueError(f"invalid reprioritize at index {i}")
+        intent_id = item["id"]
+        if not isinstance(intent_id, str) or not intent_id.strip():
+            raise ValueError(f"invalid reprioritize id at index {i}")
+        _validate_priority_value(item["priority"], f"in reprioritize at index {i}")
+        updates.append({"id": intent_id.strip(), "priority": float(item["priority"])})
+    return updates
+
+
 def validate_reason_payload(
     payload: dict[str, Any], open_intents_empty: bool, max_intents: int,
-) -> tuple[str, dict[str, Any] | list[dict[str, Any]] | None]:
+) -> tuple[str, dict[str, Any] | list[dict[str, Any]] | None, list[dict[str, Any]]]:
     accepted, data = _unwrap_wrapped_payload(payload)
     if accepted is False:
-        return "rejected", None
+        return "rejected", None, []
     if accepted is None:
         if not _looks_like_reason_data(payload):
             raise ValueError("accepted must be true or false")
@@ -78,12 +103,15 @@ def validate_reason_payload(
         singular = data.get("intent")
         if isinstance(singular, dict):
             intents = [singular]
+    reprioritize = _parse_reprioritize(data)
     if complete is not None:
         if intents is not None:
             raise ValueError("complete and intents cannot coexist")
+        if reprioritize:
+            raise ValueError("complete and reprioritize cannot coexist")
         if not isinstance(complete, dict) or "from" not in complete or "description" not in complete:
             raise ValueError("invalid complete payload")
-        return "complete", complete
+        return "complete", complete, []
     if intents is not None:
         if not isinstance(intents, list):
             raise ValueError("intents must be an array")
@@ -92,19 +120,16 @@ def validate_reason_payload(
                 raise ValueError(f"invalid intent at index {i}")
             priority = intent.get("priority")
             if priority is not None:
-                if isinstance(priority, bool) or not isinstance(priority, (int, float)):
-                    raise ValueError(f"invalid priority at index {i}")
-                if not 0.0 <= float(priority) <= 1.0:
-                    raise ValueError(f"priority out of range at index {i}")
+                _validate_priority_value(priority, f"at index {i}")
         if not intents and open_intents_empty:
             raise ValueError("intents must not be empty when open_intents is empty")
         intents = intents[:max_intents]
         if not intents:
-            return "noop", None
-        return "intents", intents
+            return "noop", None, reprioritize
+        return "intents", intents, reprioritize
     if open_intents_empty:
         raise ValueError("intents is required when open_intents is empty")
-    return "noop", None
+    return "noop", None, reprioritize
 
 
 def validate_bootstrap_execute_payload(payload: dict[str, Any]) -> tuple[str, dict[str, str] | None]:

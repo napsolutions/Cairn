@@ -21,7 +21,7 @@ def test_parse_json_output_extracts_object_from_markdown_noise() -> None:
 
 
 def test_reason_payload_limits_number_of_intents() -> None:
-    kind, intents = validate_reason_payload(
+    kind, intents, _reprioritize = validate_reason_payload(
         {
             "accepted": True,
             "data": {
@@ -40,7 +40,7 @@ def test_reason_payload_limits_number_of_intents() -> None:
 
 
 def test_reason_payload_preserves_intent_priority() -> None:
-    kind, intents = validate_reason_payload(
+    kind, intents, _reprioritize = validate_reason_payload(
         {
             "accepted": True,
             "data": {
@@ -79,6 +79,63 @@ def test_reason_payload_rejects_non_numeric_priority() -> None:
                 "data": {"intents": [{"from": ["f001"], "description": "x", "priority": "high"}]},
             },
             open_intents_empty=True,
+            max_intents=3,
+        )
+
+
+def test_reason_payload_parses_reprioritize_alongside_intents() -> None:
+    kind, intents, reprioritize = validate_reason_payload(
+        {
+            "accepted": True,
+            "data": {
+                "intents": [{"from": ["f001"], "description": "new"}],
+                "reprioritize": [{"id": "i002", "priority": 0.1}, {"id": "i003", "priority": 0.95}],
+            },
+        },
+        open_intents_empty=False,
+        max_intents=3,
+    )
+
+    assert kind == "intents"
+    assert intents == [{"from": ["f001"], "description": "new"}]
+    assert reprioritize == [
+        {"id": "i002", "priority": 0.1},
+        {"id": "i003", "priority": 0.95},
+    ]
+
+
+def test_reason_payload_allows_reprioritize_only_as_noop() -> None:
+    kind, data, reprioritize = validate_reason_payload(
+        {"accepted": True, "data": {"reprioritize": [{"id": "i002", "priority": 0.2}]}},
+        open_intents_empty=False,
+        max_intents=3,
+    )
+
+    assert kind == "noop"
+    assert data is None
+    assert reprioritize == [{"id": "i002", "priority": 0.2}]
+
+
+def test_reason_payload_rejects_reprioritize_with_complete() -> None:
+    with pytest.raises(ValueError, match="complete and reprioritize"):
+        validate_reason_payload(
+            {
+                "accepted": True,
+                "data": {
+                    "complete": {"from": ["f001"], "description": "done"},
+                    "reprioritize": [{"id": "i002", "priority": 0.2}],
+                },
+            },
+            open_intents_empty=False,
+            max_intents=3,
+        )
+
+
+def test_reason_payload_rejects_reprioritize_missing_priority() -> None:
+    with pytest.raises(ValueError, match="invalid reprioritize"):
+        validate_reason_payload(
+            {"accepted": True, "data": {"reprioritize": [{"id": "i002"}]}},
+            open_intents_empty=False,
             max_intents=3,
         )
 

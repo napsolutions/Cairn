@@ -104,6 +104,47 @@ def test_reason_forwards_intent_priority_to_create_intent(monkeypatch) -> None:
     assert client.created_intent_priorities == [0.9]
 
 
+def test_reason_applies_reprioritizations_without_new_intents(monkeypatch) -> None:
+    config = make_config()
+    project = make_project(intents=[make_intent("i001"), make_intent("i002")])
+    for intent in project.intents:
+        intent.to = None
+        intent.worker = None
+    client = FakeClient(project)
+    containers = FakeContainerManager()
+    driver = FakeDriver()
+    lease = FakeLease()
+
+    monkeypatch.setattr(reason, "get_driver", lambda *_a, **_k: driver)
+    monkeypatch.setattr(reason.HeartbeatLease, "for_reason", _lease_factory(lease))
+    monkeypatch.setattr(
+        reason,
+        "run_worker_process",
+        lambda *_args, **_kwargs: ProcessResult(
+            0,
+            '{"accepted":true,"data":{"reprioritize":[{"id":"i001","priority":0.9},{"id":"i002","priority":0.1}]}}',
+            "",
+        ),
+    )
+
+    outcome = reason.run_reason_task(
+        config,
+        client,
+        containers,
+        project,
+        "project: {}",
+        config.workers[0],
+        TaskCancellation(),
+    )
+
+    assert outcome == "success"
+    assert client.created_intents == []
+    assert client.reprioritized == [
+        ("proj_001", "i001", 0.9),
+        ("proj_001", "i002", 0.1),
+    ]
+
+
 def test_explore_early_plain_text_exit_uses_conclude_fallback(monkeypatch) -> None:
     config = make_config()
     intent = make_intent()
