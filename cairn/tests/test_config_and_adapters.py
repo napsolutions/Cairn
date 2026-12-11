@@ -110,6 +110,9 @@ def test_malware_re_static_example_config_loads() -> None:
     # Every worker in the static example must be able to run the graph loop.
     for worker in config.workers:
         assert {"reason", "explore"} <= set(worker.task_types)
+    # Samples reach the analyst via a read-only bind mount, not a baked-in image.
+    sample_mounts = [m for m in config.container.mounts if m.target == "/samples"]
+    assert len(sample_mounts) == 1 and sample_mounts[0].read_only is True
 
 
 def test_verify_task_config_is_optional_and_bounds_min_confidence() -> None:
@@ -127,6 +130,34 @@ def test_verify_task_config_is_optional_and_bounds_min_confidence() -> None:
         payload["tasks"]["verify"]["min_confidence"] = bad
         with pytest.raises(ValidationError):
             DispatchConfig.model_validate(payload)
+
+
+def test_container_mount_config_validates_paths_and_defaults() -> None:
+    from cairn.dispatcher.config import MountConfig
+
+    mount = MountConfig.model_validate({"source": "  /srv/samples  ", "target": "/samples"})
+    assert mount.source == "/srv/samples"
+    assert mount.target == "/samples"
+    assert mount.read_only is True
+
+    for bad in (
+        {"source": "rel", "target": "/s"},
+        {"source": "/a/../b", "target": "/s"},
+        {"source": "/a", "target": "/"},
+        {"source": "/a", "target": "   "},
+    ):
+        with pytest.raises(ValidationError):
+            MountConfig.model_validate(bad)
+
+
+def test_container_rejects_duplicate_mount_targets() -> None:
+    payload = make_config().model_dump()
+    payload["container"]["mounts"] = [
+        {"source": "/a", "target": "/samples"},
+        {"source": "/b", "target": "/samples"},
+    ]
+    with pytest.raises(ValidationError, match="mount targets must be unique"):
+        DispatchConfig.model_validate(payload)
 
 
 def test_mock_behavior_resolves_verify_phases() -> None:
