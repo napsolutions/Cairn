@@ -30,6 +30,47 @@ def _create_project(client: TestClient) -> str:
     return response.json()["project"]["id"]
 
 
+def test_intent_priority_is_persisted_returned_and_exported(client: TestClient) -> None:
+    project_id = _create_project(client)
+
+    response = client.post(
+        f"/projects/{project_id}/intents",
+        json={"from": ["origin"], "description": "scored", "creator": "reasoner", "priority": 0.75},
+    )
+    assert response.status_code == 201
+    assert response.json()["priority"] == 0.75
+
+    detail = client.get(f"/projects/{project_id}").json()
+    assert detail["intents"][0]["priority"] == 0.75
+
+    export = client.get(f"/projects/{project_id}/export", params={"format": "yaml"}).text
+    assert "priority: 0.75" in export
+
+
+def test_intent_priority_defaults_to_null_and_is_omitted_from_export(client: TestClient) -> None:
+    project_id = _create_project(client)
+
+    response = client.post(
+        f"/projects/{project_id}/intents",
+        json={"from": ["origin"], "description": "unscored", "creator": "reasoner"},
+    )
+    assert response.status_code == 201
+    assert response.json()["priority"] is None
+
+    export = client.get(f"/projects/{project_id}/export", params={"format": "yaml"}).text
+    assert "priority" not in export
+
+
+def test_intent_creation_rejects_out_of_range_priority(client: TestClient) -> None:
+    project_id = _create_project(client)
+
+    response = client.post(
+        f"/projects/{project_id}/intents",
+        json={"from": ["origin"], "description": "bad", "creator": "reasoner", "priority": 1.5},
+    )
+    assert response.status_code == 422
+
+
 def test_project_workflow_create_conclude_complete_and_reopen(client: TestClient) -> None:
     project_id = _create_project(client)
 

@@ -27,6 +27,10 @@ from cairn.server.models import Intent, ProjectDetail, ProjectSummary
 LOG = logging.getLogger(__name__)
 UNHEALTHY_RETRY_AFTER_SECONDS = 5
 REJECTED_RETRY_AFTER_SECONDS = 5
+# Priority assumed for an unclaimed intent that carries no explicit score, so
+# unscored (e.g. legacy or bootstrap) intents sort between low- and high-value
+# scored ones and fall back to newest-first within that band.
+DEFAULT_INTENT_PRIORITY = 0.5
 BOOTSTRAP_INTENT_DESCRIPTION = "bootstrap"
 BOOTSTRAP_INTENT_CREATOR = "dispatcher.bootstrap"
 
@@ -313,9 +317,9 @@ class DispatcherLoop:
                 sorted(running_intent_ids),
             )
         if unclaimed_intents:
-            newest = max(unclaimed_intents, key=lambda i: i.created_at)
+            best = max(unclaimed_intents, key=self._intent_frontier_key)
             export_yaml = self.client.export_project(summary.id)
-            return self._dispatch_explore(project, export_yaml, newest)
+            return self._dispatch_explore(project, export_yaml, best)
         if project.project.reason is not None:
             self._log_changed(
                 f"{skip_scope}:reason_claimed",
@@ -643,6 +647,14 @@ class DispatcherLoop:
 
     def _project_open_intent_count(self, project: ProjectDetail) -> int:
         return sum(1 for intent in project.intents if intent.to is None)
+
+    @staticmethod
+    def _intent_frontier_key(intent: Intent) -> tuple[float, str]:
+        # Best-first over the frontier: highest priority wins, newest created_at
+        # breaks ties. Unscored intents fall back to DEFAULT_INTENT_PRIORITY so
+        # they stay comparable with scored ones instead of always losing.
+        priority = intent.priority if intent.priority is not None else DEFAULT_INTENT_PRIORITY
+        return (priority, intent.created_at)
 
     def _is_bootstrap_intent(self, intent: Intent) -> bool:
         return (

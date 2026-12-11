@@ -39,6 +39,50 @@ def test_reason_payload_limits_number_of_intents() -> None:
     assert intents == [{"from": ["f001"], "description": "one"}]
 
 
+def test_reason_payload_preserves_intent_priority() -> None:
+    kind, intents = validate_reason_payload(
+        {
+            "accepted": True,
+            "data": {
+                "intents": [
+                    {"from": ["f001"], "description": "promising", "priority": 0.9},
+                    {"from": ["f001"], "description": "fallback"},
+                ]
+            },
+        },
+        open_intents_empty=True,
+        max_intents=3,
+    )
+
+    assert kind == "intents"
+    assert intents[0]["priority"] == 0.9
+    assert "priority" not in intents[1]
+
+
+def test_reason_payload_rejects_out_of_range_priority() -> None:
+    with pytest.raises(ValueError, match="priority out of range"):
+        validate_reason_payload(
+            {
+                "accepted": True,
+                "data": {"intents": [{"from": ["f001"], "description": "x", "priority": 1.5}]},
+            },
+            open_intents_empty=True,
+            max_intents=3,
+        )
+
+
+def test_reason_payload_rejects_non_numeric_priority() -> None:
+    with pytest.raises(ValueError, match="invalid priority"):
+        validate_reason_payload(
+            {
+                "accepted": True,
+                "data": {"intents": [{"from": ["f001"], "description": "x", "priority": "high"}]},
+            },
+            open_intents_empty=True,
+            max_intents=3,
+        )
+
+
 def test_reason_payload_requires_intent_when_none_are_open() -> None:
     with pytest.raises(ValueError, match="intents is required"):
         validate_reason_payload(
