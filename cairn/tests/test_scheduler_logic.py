@@ -3,6 +3,7 @@ from __future__ import annotations
 from concurrent.futures import Future
 
 from cairn.dispatcher.models import ReasonCheckpoint, RunningTask
+from cairn.dispatcher.protocol.client import ApiResult
 from cairn.dispatcher.runtime.cancellation import TaskCancellation
 from cairn.dispatcher.scheduler.loop import DispatcherLoop
 from cairn.dispatcher.scheduler.worker_select import choose_worker
@@ -194,6 +195,206 @@ def test_explore_selects_highest_priority_unclaimed_intent_over_newest() -> None
 
     assert loop._try_dispatch_project(_summary("proj_001", "active"))
     assert captured == [high]
+
+
+def _verify_intent(
+    intent_id: str,
+    from_ids: list[str],
+    *,
+    to: str | None = None,
+    worker: str | None = None,
+    created_at: str = "2026-01-01T00:00:05Z",
+) -> Intent:
+    return Intent(
+        id=intent_id,
+        from_=from_ids,
+        to=to,
+        description=f"verify {from_ids[0]}",
+        creator="dispatcher.verify",
+        worker=worker,
+        created_at=created_at,
+    )
+
+
+def _thin_project(confidence: float | None = 0.2) -> object:
+    project = make_project()
+    project.facts = [
+        Fact(id="origin", description="start"),
+        Fact(id="goal", description="finish"),
+        Fact(id="f001", description="shaky claim", confidence=confidence),
+    ]
+    project.intents = []
+    return project
+
+
+def _wire_loop_for_dispatch(loop: DispatcherLoop, project) -> None:
+    loop.config = make_config()
+    loop.futures = {}
+    # Current graph matches the checkpoint, so reason does not re-trigger and
+    # dispatch falls through past explore to the verification step.
+    loop.reason_checkpoints["proj_001"] = ReasonCheckpoint(
+        fact_count=len(project.facts),
+        hint_count=len(project.hints),
+        open_intent_count=sum(1 for intent in project.intents if intent.to is None),
+    )
+    loop.container_manager = type("Containers", (), {"container_name": lambda _self, project_id: project_id})()
+
+
+def test_select_verify_target_picks_weakest_eligible_fact() -> None:
+    loop = _loop()
+    loop.config = make_config()  # min_confidence = 0.5
+    project = make_project()
+    project.facts = [
+        Fact(id="origin", description="start"),
+        Fact(id="goal", description="finish"),
+        Fact(id="f001", description="a", confidence=0.4),
+        Fact(id="f002", description="b", confidence=0.1),
+        Fact(id="f003", description="c", confidence=0.9),  # at/above threshold: skip
+        Fact(id="f004", description="d", confidence=None),  # unscored: skip
+    ]
+    project.intents = []
+
+    target = loop._select_verify_target(project)
+
+    assert target is not None and target.id == "f002"
+
+
+def test_select_verify_target_skips_already_verified_and_verdict_facts() -> None:
+    loop = _loop()
+    loop.config = make_config()
+    project = make_project()
+    project.facts = [
+        Fact(id="origin", description="start"),
+        Fact(id="goal", description="finish"),
+        Fact(id="f001", description="already checked", confidence=0.2),
+        Fact(id="f002", description="is a verdict", confidence=0.3),
+        Fact(id="f005", description="eligible", confidence=0.25),
+    ]
+    project.intents = [
+        _verify_intent("v1", ["f001"], to="f009"),  # f001 already has a verify intent
+        _verify_intent("v2", ["f006"], to="f002"),  # f002 is itself a verdict fact
+    ]
+
+    target = loop._select_verify_target(project)
+
+    assert target is not None and target.id == "f005"
+
+
+def test_select_verify_target_returns_none_when_nothing_is_thin() -> None:
+    loop = _loop()
+    loop.config = make_config()
+    project = _thin_project(confidence=0.8)  # above threshold
+
+    assert loop._select_verify_target(project) is None
+
+
+def test_verify_enabled_requires_config_and_a_verify_worker() -> None:
+    loop = _loop()
+    base = make_config()
+    loop.config = base
+    assert loop._verify_enabled() is True
+
+    loop.config = base.model_copy(
+        update={
+            "workers": [base.workers[0].model_copy(update={"task_types": ["reason", "explore"]})]
+        }
+    )
+    assert loop._verify_enabled() is False
+
+    loop.config = base.model_copy(update={"tasks": base.tasks.model_copy(update={"verify": None})})
+    assert loop._verify_enabled() is False
+
+
+def test_dispatch_verification_opens_intent_for_weakest_fact() -> None:
+    loop = _loop()
+    project = _thin_project()
+    _wire_loop_for_dispatch(loop, project)
+
+    created: list[tuple] = []
+
+    def _create_intent(_self, pid, from_ids, description, creator, priority=None):
+        created.append((pid, tuple(from_ids), description, creator))
+        return ApiResult(
+            201,
+            {
+                "id": "v100",
+                "from": from_ids,
+                "to": None,
+                "description": description,
+                "creator": creator,
+                "worker": None,
+                "created_at": "2026-01-01T00:00:06Z",
+            },
+        )
+
+    loop.client = type(
+        "Client",
+        (),
+        {
+            "get_project": lambda _self, _pid: project,
+            "export_project": lambda _self, _pid: "graph",
+            "create_intent": _create_intent,
+        },
+    )()
+    dispatched: list[Intent] = []
+    loop._dispatch_verify = lambda _project, _graph, intent: dispatched.append(intent) or True
+
+    assert loop._try_dispatch_project(_summary("proj_001", "active"))
+    assert created == [("proj_001", ("f001",), "verify f001", "dispatcher.verify")]
+    assert len(dispatched) == 1 and dispatched[0].id == "v100"
+
+
+def test_dispatch_verification_reuses_existing_open_verify_intent() -> None:
+    loop = _loop()
+    project = _thin_project()
+    existing = _verify_intent("v7", ["f001"])
+    project.intents = [existing]
+    _wire_loop_for_dispatch(loop, project)
+
+    created: list[tuple] = []
+    loop.client = type(
+        "Client",
+        (),
+        {
+            "get_project": lambda _self, _pid: project,
+            "export_project": lambda _self, _pid: "graph",
+            "create_intent": lambda *a, **k: created.append(a) or ApiResult(201, {}),
+        },
+    )()
+    dispatched: list[Intent] = []
+    loop._dispatch_explore = lambda *_args: dispatched.append("explore") or True
+    loop._dispatch_verify = lambda _project, _graph, intent: dispatched.append(intent) or True
+
+    assert loop._try_dispatch_project(_summary("proj_001", "active"))
+    # The open verify intent was dispatched directly; no new intent was created,
+    # and the explore path never claimed the verify intent.
+    assert created == []
+    assert dispatched == [existing]
+
+
+def test_explore_frontier_wins_over_verification() -> None:
+    loop = _loop()
+    explore_intent = _open_intent("i_explore", "2026-01-01T00:00:03Z", 0.5)
+    project = _thin_project()
+    project.intents = [explore_intent]
+    _wire_loop_for_dispatch(loop, project)
+    loop.reason_checkpoints["proj_001"] = ReasonCheckpoint(
+        fact_count=len(project.facts), hint_count=len(project.hints), open_intent_count=1
+    )
+    loop.client = type(
+        "Client",
+        (),
+        {
+            "get_project": lambda _self, _pid: project,
+            "export_project": lambda _self, _pid: "graph",
+        },
+    )()
+    calls: list[str] = []
+    loop._dispatch_explore = lambda _project, _graph, intent: calls.append("explore") or True
+    loop._dispatch_verification = lambda _project: calls.append("verify") or True
+
+    assert loop._try_dispatch_project(_summary("proj_001", "active"))
+    assert calls == ["explore"]
 
 
 def test_initial_enabled_project_without_bootstrap_worker_dispatches_reason() -> None:

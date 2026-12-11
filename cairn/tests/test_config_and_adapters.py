@@ -5,7 +5,12 @@ import json
 import pytest
 from pydantic import ValidationError
 
-from cairn.dispatcher.config import DispatchConfig, WorkerConfig, validate_prompt_resources
+from cairn.dispatcher.config import (
+    DispatchConfig,
+    WorkerConfig,
+    resolve_mock_behavior,
+    validate_prompt_resources,
+)
 from cairn.dispatcher.workers.adapters.codex import CodexDriver
 from cairn.dispatcher.workers.adapters.pi import PiDriver
 
@@ -83,6 +88,30 @@ def test_mock_worker_rejects_unknown_phase_configuration() -> None:
 def test_bundled_prompt_groups_have_required_placeholders() -> None:
     validate_prompt_resources("default")
     validate_prompt_resources("mock")
+
+
+def test_verify_task_config_is_optional_and_bounds_min_confidence() -> None:
+    payload = make_config().model_dump()
+    payload["tasks"].pop("verify")
+    # Verify is opt-in: a config that omits it is valid and leaves verify off.
+    assert DispatchConfig.model_validate(payload).tasks.verify is None
+
+    payload["tasks"]["verify"] = {"timeout": 10, "conclude_timeout": 5, "min_confidence": 0.5}
+    config = DispatchConfig.model_validate(payload)
+    assert config.tasks.verify is not None
+    assert config.tasks.verify.min_confidence == 0.5
+
+    for bad in (0.0, 1.5):
+        payload["tasks"]["verify"]["min_confidence"] = bad
+        with pytest.raises(ValidationError):
+            DispatchConfig.model_validate(payload)
+
+
+def test_mock_behavior_resolves_verify_phases() -> None:
+    behavior = resolve_mock_behavior("mock", {})
+    assert "verify_execute" in behavior
+    assert "verify_conclude" in behavior
+    assert behavior["verify_execute"]["outcomes"]["fact"] == 1.0
 
 
 def test_pi_driver_models_json_and_execute_argv_include_context_window_and_tools() -> None:

@@ -518,3 +518,72 @@ def test_unhealthy_worker_fails_over_to_healthy_worker(http_client: TestClient) 
 
     assert project.project.status == "completed"
     assert any(intent.worker == "good" for intent in project.intents)
+
+
+def _verify_config() -> DispatchConfig:
+    return DispatchConfig.model_validate(
+        {
+            "server": "in-process",
+            "runtime": {
+                "interval": 1,
+                "max_workers": 1,
+                "max_running_projects": 1,
+                "max_project_workers": 1,
+                "healthcheck_timeout": 2,
+                "worker_healthcheck": "startup_only",
+                "prompt_group": "mock",
+            },
+            "tasks": {
+                "bootstrap": {"timeout": 2, "conclude_timeout": 2},
+                "reason": {"timeout": 2, "max_intents": 1},
+                "explore": {"timeout": 2, "conclude_timeout": 2},
+                "verify": {"timeout": 2, "conclude_timeout": 2, "min_confidence": 0.5},
+            },
+            "container": {"image": "unused", "network_mode": "host", "completed_action": "stop"},
+            "workers": [
+                {
+                    "name": "mock-worker",
+                    "type": "mock",
+                    "task_types": ["verify"],
+                    "max_running": 1,
+                    "priority": 0,
+                    "env": {
+                        "MOCK_HEALTHCHECK": _phase("ok"),
+                        "MOCK_VERIFY_EXECUTE": _phase("fact"),
+                    },
+                }
+            ],
+        }
+    )
+
+
+def test_mock_scheduler_verifies_thin_fact_and_writes_verdict(http_client: TestClient) -> None:
+    client = InProcessClient(http_client)
+    containers = LocalContainerManager()
+    loop = _loop(_verify_config(), client, containers)
+    project_id = _create_project(http_client)
+
+    # Seed one low-confidence fact (f001) via a concluded intent.
+    assert client.create_intent(project_id, ["origin"], "seed", "seed-worker").ok
+    assert client.heartbeat(project_id, "i001", "seed-worker").ok
+    assert client.conclude(project_id, "i001", "seed-worker", "shaky finding", 0.2).ok
+    # Pin the reason checkpoint to the current graph so reason does not short-circuit
+    # dispatch before the verification step (there is no reason worker anyway).
+    loop.reason_checkpoints[project_id] = ReasonCheckpoint(3, 0, 0)
+
+    try:
+        _dispatch_and_wait(loop)
+        project = client.get_project(project_id)
+    finally:
+        loop.close()
+
+    # The dispatcher opened a verification intent from the thin fact and recorded
+    # the verdict as a new, append-only fact carrying its own grounding score.
+    assert [fact.id for fact in project.facts] == ["origin", "goal", "f001", "f002"]
+    verdict = next(fact for fact in project.facts if fact.id == "f002")
+    assert verdict.confidence == 0.9
+    verify_intent = next(intent for intent in project.intents if intent.creator == "dispatcher.verify")
+    assert verify_intent.from_ == ["f001"]
+    assert verify_intent.to == "f002"
+    assert verify_intent.description == "verify f001"
+    assert any("/verify_execute-" in path for _, path, _ in containers.writes)

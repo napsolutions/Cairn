@@ -16,15 +16,15 @@ Agent 不直接认领 Intent，不直接 heartbeat，不直接调用 Cairn API�
 
 ## 设计要点
 
-1. Agent 的输出任务收敛成三类：`bootstrap`、`reason` 和 `explore`；`bootstrap` 只在项目初始态运行，让 Agent 直接尝试解决整个问题；主阶段只有在已解决时才返回，且必须同时给出关键 Fact 和 `complete`；若主阶段超时，再由 `bootstrap_conclude` 收尾产出 Fact；`reason` 负责读图判断是否完成或是否需要提出一个新 intent；`explore` 只负责执行一个已认领 intent 并产出一个 Fact 结论。
+1. Agent 的输出任务收敛成四类：`bootstrap`、`reason`、`explore` 和 `verify`；`bootstrap` 只在项目初始态运行，让 Agent 直接尝试解决整个问题；主阶段只有在已解决时才返回，且必须同时给出关键 Fact 和 `complete`；若主阶段超时，再由 `bootstrap_conclude` 收尾产出 Fact；`reason` 负责读图判断是否完成或是否需要提出一个新 intent；`explore` 只负责执行一个已认领 intent 并产出一个 Fact 结论；`verify` 是可选的核实任务，只在配置启用且存在支持 `verify` 的 Worker 时运行，由 Dispatcher 自动针对“置信度偏低”的事实开一个保留核实 intent，让一个独立 Worker 重新复核该事实，并把复核结论作为一个新的 Fact 落回图上（事实只增不改）。
 2. Dispatcher 是唯一的协议写入者和控制面；Agent 不 claim、不 heartbeat、不直接调用 Cairn API。
-3. 超时策略按任务类型定义；`bootstrap` 和 `explore` 都支持“第一阶段执行 + timeout / parse-fail 后用同一 session 进入 conclude 收尾”的双阶段模式。
+3. 超时策略按任务类型定义；`bootstrap`、`explore` 和 `verify` 都支持“第一阶段执行 + timeout / parse-fail 后用同一 session 进入 conclude 收尾”的双阶段模式。
 4. Prompt 以 markdown 文件形式随代码分发；支持按 prompt 组切换；Worker 行为由 `claudecode`、`codex`、`mock` 等 driver 实现；`dispatch.yaml` 只描述运行期参数。
-5. 调度上，项目初始态按 `project.bootstrap_enabled` 和 Worker 能力决定优先 `bootstrap` 或直接 `reason`；非初始态出现新 Fact / Hint 等新态势时优先 `reason`，否则优先消费可认领的 `explore` intent；`reason` 的并发约束通过服务端的项目级 `project.reason` lease 表达为“单项目最多一个”，`bootstrap` 的并发约束是“单项目最多一个保留 bootstrap intent 且最多一个 bootstrap 任务”，跨项目允许并行；`runtime.interval` 被刻意复用为主循环节拍和带 claim 任务的 heartbeat 周期。
+5. 调度上，项目初始态按 `project.bootstrap_enabled` 和 Worker 能力决定优先 `bootstrap` 或直接 `reason`；非初始态出现新 Fact / Hint 等新态势时优先 `reason`，否则优先消费可认领的 `explore` intent；当探索前沿为空（没有可认领的 explore intent）时，若启用了 `verify`，再考虑对一个偏低置信度且尚未核实过的事实派发 `verify`，即核实只填补本该空转的产能，不与前进探索争抢；`reason` 的并发约束通过服务端的项目级 `project.reason` lease 表达为“单项目最多一个”，`bootstrap` 的并发约束是“单项目最多一个保留 bootstrap intent 且最多一个 bootstrap 任务”，`verify` 的并发约束是“单项目最多一个在途核实”，跨项目允许并行；`runtime.interval` 被刻意复用为主循环节拍和带 claim 任务的 heartbeat 周期。
 6. Worker 按独立的 LLM 并发配额单元建模；同一个 key 不拆成多个 Worker，因此并发控制使用 `workers[].max_running` 即可。
 7. 运行日志按“状态变化优先”设计：稳定轮询、正常 heartbeat、重复 skip 原则上不刷屏；容器创建、任务派发、容器内新进程启动、健康检查、超时、收尾、释放 intent、worker 进入短暂不可选窗口等事件必须可见。
 8. 项目容器收尾不应阻塞主调度循环；多个已完成项目的容器 cleanup 可以并行进行。
-9. 项目切到非 `active` 后，Dispatcher 必须把它视为硬停止：不再派发新任务；对本地仍在运行的 `bootstrap`、`explore`、`reason` 任务立即发出取消；对已取消任务不再进入 conclude fallback；并在后续轮询中停止该项目容器，杀掉容器内仍在运行的 Agent 进程。
+9. 项目切到非 `active` 后，Dispatcher 必须把它视为硬停止：不再派发新任务；对本地仍在运行的 `bootstrap`、`explore`、`reason`、`verify` 任务立即发出取消；对已取消任务不再进入 conclude fallback；并在后续轮询中停止该项目容器，杀掉容器内仍在运行的 Agent 进程。
 10. 当前实现按“单 Dispatcher 实例”设计和测试；不支持多个 Dispatcher 同时连接同一服务端共同调度。
 11. 若项目曾 `completed` 后又被服务端显式 `reopen` 为 `active`，Dispatcher 不做特殊分支：它会把这视为普通 active 项目继续调度；同时若该项目容器仍处于已排队 cleanup 状态，Dispatcher 会先等待 cleanup 完成，避免与旧的 completed/stopped cleanup 竞态。
 12. 已知限制：当前协议只记录当前 claim 持有者，不保留 Intent 的 worker 历史；因此项目被 `stopped` 后，随着 open intent 的 `worker` 被服务端清空，Dispatcher/UI/API 都无法直接展示“停止前最后是谁在推进这个 intent”。后续若要补这部分可观测性，较合理的方向是在 Intent 上增加类似 `worker_history` 的历史字段，而不是改变当前 claim 语义。
@@ -139,7 +139,7 @@ Dispatcher 会同时读取两类数据：
 6. Worker 输出结构化 JSON
 7. Dispatcher 解析结果，并调用 `POST /projects/{project_id}/complete`、`POST /projects/{project_id}/intents`、`POST /projects/{project_id}/intents/{intent_id}/conclude`、`POST /projects/{project_id}/intents/{intent_id}/release` 或 `POST /projects/{project_id}/reason/release`
 
-项目若被切到 `stopped`，这条主链路会在下一轮短路：Dispatcher 不再把该项目纳入 active 调度集合，会先取消本地仍在运行的任务，再转入容器 cleanup 流程并停止项目容器。对 `bootstrap` / `explore` 来说，被 `stopped` 取消后不会再进入 conclude fallback，因此不会再额外落 Fact。项目恢复为 `active` 后，Dispatcher 会重新读取图状态，再决定是继续 `explore`、进入 `reason`，还是在初始态依据 `project.bootstrap_enabled` 和 Worker 能力重新选择 `bootstrap` 或 `reason`。项目若在 `completed` 后被服务端 `reopen`，对 Dispatcher 来说也等价于“重新变成 active 且图上多了一个新 fact”；下一轮会按普通 active 项目继续调度。
+项目若被切到 `stopped`，这条主链路会在下一轮短路：Dispatcher 不再把该项目纳入 active 调度集合，会先取消本地仍在运行的任务，再转入容器 cleanup 流程并停止项目容器。对 `bootstrap` / `explore` / `verify` 来说，被 `stopped` 取消后不会再进入 conclude fallback，因此不会再额外落 Fact。项目恢复为 `active` 后，Dispatcher 会重新读取图状态，再决定是继续 `explore`、进入 `reason`、核实一个偏低置信度的事实，还是在初始态依据 `project.bootstrap_enabled` 和 Worker 能力重新选择 `bootstrap` 或 `reason`。项目若在 `completed` 后被服务端 `reopen`，对 Dispatcher 来说也等价于“重新变成 active 且图上多了一个新 fact”；下一轮会按普通 active 项目继续调度。
 
 Worker 选择规则：
 
@@ -182,12 +182,16 @@ dispatcher/
       reason.md
       explore.md
       explore_conclude.md
+      verify.md
+      verify_conclude.md
     mock/
       bootstrap.md
       bootstrap_conclude.md
       reason.md
       explore.md
       explore_conclude.md
+      verify.md
+      verify_conclude.md
   workers/
     base.py
     registry.py
@@ -206,13 +210,14 @@ dispatcher/
 
 ## 任务模型
 
-### 三类任务一览
+### 四类任务一览
 
 | 任务 | 触发条件 | 输入 | 输出 | 超时策略 |
 | --- | --- | --- | --- | --- |
 | `bootstrap` | 项目 `active`；`project.bootstrap_enabled=true`，且配置中存在支持 `bootstrap` 的 Worker 或项目已经存在保留 bootstrap intent；facts 只有 `origin` 和 `goal`；当前没有普通 intent；允许不存在 bootstrap intent，或只存在保留的 open `bootstrap` intent | `{origin}`、`{goal}`、`{hints}` | 主阶段成功时固定返回 `fact + complete`；收尾阶段只返回 `fact` | 双阶段：`timeout` 后可进入 `conclude_timeout` 收尾；两阶段都失败则 release 保留 intent，下轮仍按新项目重试 |
 | `reason` | 项目 `active`；当前项目无未认领 intent；当前项目内无其他 `reason`；首次触发或满足“新态势”重触发条件 | `{graph_yaml}`、`{fact_ids}`、`{open_intents}` | `complete` 对象；或 `intent` 对象；或空 `data` | 仅 `timeout`；超时或非法结果直接作废，不写图 |
 | `explore` | 项目 `active`；存在一个当前可认领的未结论 intent | `{graph_yaml}`、`{intent_id}`、`{intent_description}` | 一个 Fact 结论描述 | 单阶段：超时直接作废；双阶段：超时或输出解析失败时可进入 `conclude` 收尾 |
+| `verify` | 项目 `active`；配置了 `tasks.verify` 且存在支持 `verify` 的 Worker；探索前沿为空；存在一个置信度低于 `tasks.verify.min_confidence` 且尚未核实过的事实（或存在一个可复用的保留核实 intent） | `{graph_yaml}`、`{intent_id}`、`{fact_id}`、`{fact_description}` | 对该事实的核实结论描述 + `confidence` | 单阶段：超时直接作废；双阶段：超时或输出解析失败时可进入 `conclude` 收尾 |
 
 ### `bootstrap`
 
@@ -522,6 +527,54 @@ dispatcher/
 - 清理本地任务状态
 - 只记日志
 
+### `verify`
+
+`verify` 是可选的核实任务，用来缓解“一个未经证实的薄弱事实也会像信息素一样被后续所有 Worker 当作既成事实来消费”的问题。它默认关闭，只有当配置中存在 `tasks.verify` 且至少有一个 Worker 的 `task_types` 含 `verify` 时才会启用。
+
+核实不修改原事实（事实只增不改），而是把复核结论作为一个**新的 Fact** 落回图上，并通过一个保留核实 intent 把它挂在被核实事实之后，使因果图上出现 `f007 →（verify）→ 新事实`。因此 `verify` 完整复用普通 intent 协议（`create_intent` / `heartbeat` / `conclude`），没有新增任何服务端接口。
+
+#### 触发条件
+
+- 当前项目仍然是 `active`
+- 配置启用了 `verify`（见上）
+- 当前探索前沿为空：没有可认领的 explore intent（`verify` 只填补本该空转的产能，不与前进探索争抢 Worker）
+- 存在一个“薄弱事实”候选：`confidence` 已标注且严格小于 `tasks.verify.min_confidence`，且不是 `origin` / `goal`，且尚未被核实过（它既不是某个核实 intent 的来源，也不是某个核实 intent 产出的裁决事实——后者可防止对裁决事实再次核实而形成环），或已存在一个可直接复用的、尚未认领的保留核实 intent
+- 单项目最多一个在途核实
+
+#### 保留核实 intent 的约定
+
+- `creator = "dispatcher.verify"`
+- `from = [被核实事实的 id]`（恰好一个来源事实）
+- `description = "verify <fact_id>"`
+
+Dispatcher 据此识别核实 intent，并在选择普通 `explore` intent 时把它们排除（与保留 bootstrap intent 的处理一致）。每轮优先复用一个已存在且未认领的核实 intent（例如上一轮 claim 失败遗留下来的），否则才为最薄弱的候选事实新建一个。
+
+#### 输入
+
+- `{graph_yaml}`
+- `{intent_id}`（核实 intent 的 id）
+- `{fact_id}`（被核实事实的 id）
+- `{fact_description}`（被核实事实的描述，即待复核的“主张”）
+
+#### 输出契约
+
+与 `explore` 相同：`data.description` + 可选 `data.confidence`（`0.0`–`1.0`，超界按解析失败处理）。区别在语义与 prompt：`verify` 的 prompt 要求 Worker 把目标事实当作“待检验的主张”独立复核——能复现即确认、不能复现即明确反驳——而不是探索新方向；`description` 要陈述核实裁决及其直接证据，`confidence` 表示该裁决本身的接地程度（无论确认还是反驳，只要是亲眼证实的结论都应给高分）。prompt 层强烈要求必须给出 `confidence`，但契约层保持与 `explore` 一致的宽松校验（缺失按未标注处理），以保证健壮性。
+
+因为裁决事实带有自己的 `confidence`，它天然和完成门槛（`complete_min_confidence`）衔接：一个高置信度的确认裁决可被 `reason` 引用去 `complete`，一个高置信度的反驳裁决则告诉 `reason` 原线索已死。
+
+#### 接口映射
+
+| 接口 | 用途 | 何时使用 |
+| --- | --- | --- |
+| `POST /projects/{project_id}/intents` | 创建保留核实 intent | 选中一个薄弱事实且不存在可复用核实 intent 时 |
+| `POST /projects/{project_id}/intents/{intent_id}/heartbeat` | claim 并维持核实 intent | 派发前先 claim；执行中按 `interval` 周期发送 |
+| `POST /projects/{project_id}/intents/{intent_id}/conclude` | 把核实裁决写成新 Fact 并结论落定核实 intent | `execute` 或 `conclude` 返回合法结论后调用 |
+| `POST /projects/{project_id}/intents/{intent_id}/release` | 放弃本次核实 | 失败路径使用 |
+
+#### 超时与失败
+
+与 `explore` 完全一致：第一阶段使用 `tasks.verify.timeout`；双阶段 Worker 在超时或输出解析 / 结构校验失败时，用同一 session 进入 `verify_conclude`（使用 `tasks.verify.conclude_timeout`）收尾；`accepted: false`、命令非零退出、写回失败等按失败处理，release 核实 intent，不写图，只记日志。
+
 ---
 
 ## 调度策略
@@ -540,7 +593,7 @@ dispatcher/
 - `runtime.interval` 不只是一个普通轮询间隔
 - 它被刻意复用为两个地方的统一节拍：
   - Dispatcher 主循环间隔
-  - 带 claim 任务（`bootstrap` / `explore`）的 heartbeat 周期
+  - 带 claim 任务（`bootstrap` / `explore` / `verify`）的 heartbeat 周期
 - 这样做的目标是减少额外时序参数，先保持实现简单
 - 这是一项明确设计决策，不是偶然耦合
 
@@ -557,6 +610,9 @@ for project in running_projects_round_robin:
   if has_dispatchable_explore(project):
     dispatch_explore(project)
     continue
+  if verify_enabled and has_dispatchable_verify(project):
+    dispatch_verify(project)
+    continue
 
 if running_project_count < runtime.max_running_projects:
   maybe_start_one_new_project()
@@ -568,7 +624,8 @@ if running_project_count < runtime.max_running_projects:
 
 1. 如果项目仍处于初始态，先按 `project.bootstrap_enabled` 和 Worker 能力决定路径：未开启或没有支持 `bootstrap` 的 Worker 时直接 `reason`，否则执行 `bootstrap`；若已经存在保留 bootstrap intent，则继续该阶段
 2. 如果满足“新态势”重触发条件，优先派发 `reason`
-3. 否则如果存在未认领 intent，按“前沿最优先”选择一条派发 `explore`：在所有可认领的未结论 intent 中，优先选择 `priority` 更大的；`priority` 为空的 intent 按默认中值（`0.5`）参与比较，使未打分的历史 / bootstrap intent 仍可与打分 intent 排序；`priority` 相同或都为空时，退化为优先选择 `created_at` 更新的一条
+3. 否则如果存在未认领 intent，按“前沿最优先”选择一条派发 `explore`：在所有可认领的未结论 intent 中，优先选择 `priority` 更大的；`priority` 为空的 intent 按默认中值（`0.5`）参与比较，使未打分的历史 / bootstrap intent 仍可与打分 intent 排序；`priority` 相同或都为空时，退化为优先选择 `created_at` 更新的一条（保留 bootstrap / verify intent 不参与此选择）
+3.5. 否则如果启用了 `verify` 且当前没有在途核实，选择一个可复用的未认领核实 intent，或为一个最薄弱（`confidence` 最低）且未核实过的事实新建一个核实 intent，派发 `verify`
 4. `reason` 的去重按“态势”做，而不是按总图变化做：首次只有在当前没有任何 open intent 时才触发；之后只有当前 Fact / Hint 数量增加，或项目从“存在 open intents”进入“没有 open intents”时，才重新触发
 5. 如果 `reason` 返回 `data.complete`，Dispatcher 调用 `POST /projects/{project_id}/complete`
 6. 如果 `reason` 没有返回 `data.complete` 且带 `intent`，Dispatcher 调用 `POST /projects/{project_id}/intents`
@@ -599,6 +656,8 @@ if running_project_count < runtime.max_running_projects:
 - 单个项目内，同一时刻最多只能有一个 `reason` 任务在运行
 - 跨项目允许并行运行多个 `reason`
 - `reason` 也计入对应项目的 `runtime.max_project_workers`
+- 单个项目内，同一时刻最多只能有一个在途 `verify`（一个未结论的保留核实 intent，或一个正在运行的 `verify` 任务）；每个事实最多被核实一次，裁决事实本身不会再被核实
+- `verify` 也计入对应项目的 `runtime.max_project_workers`，并按 `priority` / 运行数走与其他任务一致的 Worker 选择逻辑（要求 Worker 的 `task_types` 含 `verify`）
 - `runtime.max_workers`：Dispatcher 同时运行中的任务总数上限
 - `runtime.max_running_projects`：当前 dispatcher 运行期内已接手且仍为 `active` 的项目 admission 上限；项目即使暂时没有可派发任务，只要仍为 `active`，也继续占用该名额，直到其退出 active
 - `runtime.max_project_workers`：单个项目内同时运行的任务上限，统一计入 `bootstrap`、`reason` 和 `explore`
@@ -618,7 +677,7 @@ Dispatcher 固定从 `stdout` 取全文作为模型正文输出。
 | --- | --- | --- |
 | `name` | Worker 静态标识 | 协议写回时作为 `creator` 或 `worker` |
 | `type` | Worker driver 名 | 支持 `claudecode`、`codex`、`mock` |
-| `task_types` | 支持的任务类型 | `bootstrap`、`reason`、`explore` |
+| `task_types` | 支持的任务类型 | `bootstrap`、`reason`、`explore`、`verify` |
 | `max_running` | Worker 并发上限 | 达到上限后暂不派发 |
 | `priority` | 选择优先级 | 数字越小越优先 |
 | `env` | 运行时环境变量 | 由对应 driver 使用；`mock` 的 phase 耗时和结果概率也通过这里配置 |
@@ -830,9 +889,10 @@ codex exec resume "{session}" --dangerously-bypass-approvals-and-sandbox --model
 - `tasks.reason.timeout` 必须存在
 - `tasks.explore.timeout` 必须存在
 - `tasks.explore.conclude_timeout` 必须存在
+- `tasks.verify` 可选；若存在，则 `tasks.verify.timeout`、`tasks.verify.conclude_timeout` 必须存在，`tasks.verify.min_confidence` 可选（默认 `0.5`，取值 `(0.0, 1.0]`）
 - 每个 Worker 都必须有 `type`
 - 每个 Worker 都必须有 `max_running`
-- `task_types` 只允许 `bootstrap`、`reason`、`explore`
+- `task_types` 只允许 `bootstrap`、`reason`、`explore`、`verify`
 - `type` 只允许 `claudecode`、`codex`、`mock`
 - `max_running` 必须是正整数
 - `claudecode`、`codex`、`mock` 都支持双阶段 `explore`
@@ -924,6 +984,10 @@ codex exec resume "{session}" --dangerously-bypass-approvals-and-sandbox --model
 | `tasks.reason.timeout` | 是 | `reason` 的超时 |
 | `tasks.explore.timeout` | 是 | `explore` 第一阶段超时 |
 | `tasks.explore.conclude_timeout` | 是 | `explore` 双阶段收尾超时 |
+| `tasks.verify` | 否 | 可选的核实任务配置；省略即关闭 `verify` |
+| `tasks.verify.timeout` | 存在 `tasks.verify` 时是 | `verify` 第一阶段超时 |
+| `tasks.verify.conclude_timeout` | 存在 `tasks.verify` 时是 | `verify` 双阶段收尾超时 |
+| `tasks.verify.min_confidence` | 否 | 触发核实的置信度阈值，`(0.0, 1.0]`，默认 `0.5`；`confidence` 严格小于该值的事实才会被核实 |
 
 ### `workers.*`
 
@@ -969,6 +1033,10 @@ tasks:
   explore:
     timeout: 600
     conclude_timeout: 120
+  verify:            # optional; omit to disable verification
+    timeout: 600
+    conclude_timeout: 120
+    min_confidence: 0.5
 
 container:
   image: "tmp:latest"
@@ -1004,7 +1072,7 @@ workers:
 
   - name: "codex-gpt54"
     type: "codex"
-    task_types: [bootstrap, reason, explore]
+    task_types: [bootstrap, reason, explore, verify]
     max_running: 1
     priority: 3
     env:
