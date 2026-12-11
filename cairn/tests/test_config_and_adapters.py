@@ -88,6 +88,28 @@ def test_mock_worker_rejects_unknown_phase_configuration() -> None:
 def test_bundled_prompt_groups_have_required_placeholders() -> None:
     validate_prompt_resources("default")
     validate_prompt_resources("mock")
+    validate_prompt_resources("malware-re")
+
+
+def test_malware_re_static_example_config_loads() -> None:
+    from pathlib import Path
+
+    from cairn.dispatcher.config import DispatchConfig
+
+    example = (
+        Path(__file__).resolve().parents[2]
+        / "docs"
+        / "examples"
+        / "dispatch.malware-re-static.yaml"
+    )
+    config = DispatchConfig.load(example)
+
+    assert config.runtime.prompt_group == "malware-re"
+    assert config.container is not None and config.container.network_mode != "none"
+    assert config.tasks.verify is not None
+    # Every worker in the static example must be able to run the graph loop.
+    for worker in config.workers:
+        assert {"reason", "explore"} <= set(worker.task_types)
 
 
 def test_verify_task_config_is_optional_and_bounds_min_confidence() -> None:
