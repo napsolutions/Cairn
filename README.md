@@ -36,6 +36,36 @@ Cairn is a general-purpose problem-solving engine. <br/>It defines no roles, no 
   </a>
 </p>
 
+## About this fork
+
+This is a fork of [**oritera/Cairn**](https://github.com/oritera/Cairn). All credit for the
+engine, its architecture, and the results below belongs to the upstream authors. This fork
+tracks upstream and keeps its **AGPLv3** license and attribution unchanged.
+
+**Intent:** adapt Cairn into an autonomous assistant for **malware reverse engineering** — a
+defensive, analysis-only use of the same `origin → goal` state-space search. The first supported
+workflow is **static analysis**: triage, unpacking and decoding, disassembly, and
+configuration/IOC extraction, run inside a REMnux/Kali-style container. See the guide:
+[Static malware reverse engineering with Cairn](docs/guides/malware-re-static-analysis.md).
+
+What this fork adds on top of upstream:
+
+- **Grounding & verification (engine).** Facts carry a `confidence`, and project completion can be
+  gated on it (`complete_min_confidence`) so an analysis is never declared done on unverified
+  findings. Intent selection is best-first by `priority` (frontier scoring) and is re-scored as the
+  graph grows (dynamic reprioritization). A dedicated **`verify`** task independently re-derives
+  weakly-grounded facts and writes a graded verdict as a new Fact — matching the
+  "suspected vs. confirmed" distinction that RE triage lives on.
+- **A `malware-re` domain pack.** A prompt group that reframes the OODA loop for static RE and
+  **hard-forbids executing or detonating the sample** (or contacting its infrastructure); an example
+  static-analysis dispatcher config; read-only **sample bind-mounts** for getting samples into the
+  analysis container; and the guide above.
+
+**Scope & safety.** Static analysis only for now — no sandbox detonation. Dynamic/behavioral
+analysis and a broader multi-OS lab (Kali, REMnux, CyberChef, …) are intended future work, not yet
+built. As with upstream, use Cairn only where you are authorized, and analyze malware only in an
+environment you control.
+
 ## What is Cairn?
 
 Penetration testing is fundamentally a **directed search through a near-infinite state space**:
@@ -69,13 +99,14 @@ https://github.com/user-attachments/assets/e557b1ac-dda4-41cb-87dd-9d56dbf05133
 
 ## How It Works
 
-Three task types, all executed by the same Worker:
+Task types, all executed by the same Worker:
 
 | Task | What it does | Output |
 |------|-------------|--------|
 | **Bootstrap** | At project start, attempts to solve the problem directly | Fact + possible Complete |
 | **Reason** | Reads the full graph: is the goal met? What should be explored next? | Complete / new Intents / no-op |
 | **Explore** | Claims one Intent, executes the exploration, reports findings | One Fact |
+| **Verify** _(this fork)_ | Independently re-derives a weakly-grounded Fact and grades it | One Fact (graded verdict) |
 
 System architecture:
 
@@ -150,6 +181,10 @@ Create your local dispatcher configuration and fill in your LLM endpoints and AP
 ```bash
 cp dispatch.example.yaml dispatch.yaml
 ```
+
+> For **static malware reverse engineering**, start from
+> [`docs/examples/dispatch.malware-re-static.yaml`](docs/examples/dispatch.malware-re-static.yaml)
+> instead, and follow the [static-analysis guide](docs/guides/malware-re-static-analysis.md).
  
 ### Docker Compose (recommended)
  
