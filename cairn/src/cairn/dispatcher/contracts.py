@@ -56,7 +56,7 @@ def _looks_like_bootstrap_conclude_data(payload: dict[str, Any]) -> bool:
 
 
 def _looks_like_explore_data(payload: dict[str, Any]) -> bool:
-    return isinstance(payload, dict) and set(payload) == {"description"}
+    return isinstance(payload, dict) and set(payload) in ({"description"}, {"description", "confidence"})
 
 
 def _validate_priority_value(value: Any, label: str) -> None:
@@ -185,10 +185,10 @@ def validate_bootstrap_conclude_payload(payload: dict[str, Any]) -> tuple[str, s
     return "fact", fact_description.strip()
 
 
-def validate_explore_payload(payload: dict[str, Any]) -> tuple[str, str | None]:
+def validate_explore_payload(payload: dict[str, Any]) -> tuple[str, str | None, float | None]:
     accepted, data = _unwrap_wrapped_payload(payload)
     if accepted is False:
-        return "rejected", None
+        return "rejected", None, None
     if accepted is None:
         if not _looks_like_explore_data(payload):
             raise ValueError("accepted must be true or false")
@@ -198,4 +198,11 @@ def validate_explore_payload(payload: dict[str, Any]) -> tuple[str, str | None]:
     description = data.get("description")
     if not isinstance(description, str) or not description.strip():
         raise ValueError("description is required")
-    return "fact", description.strip()
+    confidence = data.get("confidence")
+    if confidence is not None:
+        if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+            raise ValueError("invalid confidence")
+        if not 0.0 <= float(confidence) <= 1.0:
+            raise ValueError("confidence out of range")
+        confidence = float(confidence)
+    return "fact", description.strip(), confidence

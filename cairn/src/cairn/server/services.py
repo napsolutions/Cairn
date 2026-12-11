@@ -184,6 +184,41 @@ def get_reason_timeout(conn: sqlite3.Connection) -> int:
     return row["reason_timeout"]
 
 
+def get_complete_min_confidence(conn: sqlite3.Connection) -> float:
+    row = conn.execute("SELECT complete_min_confidence FROM settings WHERE rowid = 1").fetchone()
+    return float(row["complete_min_confidence"])
+
+
+def validate_facts_grounded(conn: sqlite3.Connection, project_id: str, fact_ids: list[str]) -> None:
+    """Gate completion on fact grounding.
+
+    When the global ``complete_min_confidence`` threshold is positive, every
+    fact cited to complete the project must carry a confidence at or above it.
+    A fact with no confidence (``NULL``) counts as ungrounded and blocks
+    completion. The threshold defaults to 0, which disables the gate entirely
+    and preserves the original "trust the worker" behaviour.
+    """
+    threshold = get_complete_min_confidence(conn)
+    if threshold <= 0:
+        return
+    under: list[str] = []
+    for fid in fact_ids:
+        row = conn.execute(
+            "SELECT confidence FROM facts WHERE id = ? AND project_id = ?",
+            (fid, project_id),
+        ).fetchone()
+        if row is None:
+            continue  # existence is validated separately
+        confidence = row["confidence"]
+        if confidence is None or float(confidence) < threshold:
+            under.append(fid)
+    if under:
+        raise HTTPException(
+            409,
+            f"Completion blocked: facts {under} are below the required confidence {threshold}",
+        )
+
+
 def project_reason_from_row(row: sqlite3.Row) -> ProjectReason | None:
     if row["reason_worker"] is None:
         return None

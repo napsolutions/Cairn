@@ -25,7 +25,7 @@ def _load_project_data(conn, project_id: str):
     proj = get_project_or_404(conn, project_id)
 
     facts = conn.execute(
-        "SELECT id, description FROM facts WHERE project_id = ?", (project_id,)
+        "SELECT id, description, confidence FROM facts WHERE project_id = ?", (project_id,)
     ).fetchall()
     hints = conn.execute(
         "SELECT content, creator, created_at FROM hints WHERE project_id = ? ORDER BY created_at",
@@ -77,7 +77,13 @@ def _export_yaml(conn, project_id: str) -> str:
             for h in hints
         ]
 
-    data["facts"] = [{"id": f["id"], "description": f["description"]} for f in facts]
+    fact_list = []
+    for f in facts:
+        fact_entry: dict = {"id": f["id"], "description": f["description"]}
+        if f["confidence"] is not None:
+            fact_entry["confidence"] = f["confidence"]
+        fact_list.append(fact_entry)
+    data["facts"] = fact_list
 
     intent_list = []
     for i in intents:

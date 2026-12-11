@@ -152,6 +152,7 @@ def write_conclude_result(
     source: str,
     phase_ms: int,
     total_ms: int | None = None,
+    confidence: float | None = None,
 ) -> str:
     return write_conclude_result_with_fact_id(
         client,
@@ -162,6 +163,7 @@ def write_conclude_result(
         source=source,
         phase_ms=phase_ms,
         total_ms=total_ms,
+        confidence=confidence,
     ).status
 
 
@@ -175,8 +177,9 @@ def write_conclude_result_with_fact_id(
     source: str,
     phase_ms: int,
     total_ms: int | None = None,
+    confidence: float | None = None,
 ) -> ConcludeWriteResult:
-    response = client.conclude(project_id, intent_id, worker_name, description)
+    response = client.conclude(project_id, intent_id, worker_name, description, confidence)
     if response.ok:
         fact_id: str | None = None
         if isinstance(response.data, dict):

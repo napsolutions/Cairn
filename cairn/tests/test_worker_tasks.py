@@ -185,6 +185,41 @@ def test_explore_early_plain_text_exit_uses_conclude_fallback(monkeypatch) -> No
     assert lease.started and lease.stopped
 
 
+def test_explore_forwards_confidence_to_conclude(monkeypatch) -> None:
+    config = make_config()
+    intent = make_intent()
+    project = make_project(intents=[intent])
+    client = FakeClient(project)
+    containers = FakeContainerManager()
+    driver = FakeDriver()
+    lease = FakeLease()
+
+    monkeypatch.setattr(explore, "get_driver", lambda *_a, **_k: driver)
+    monkeypatch.setattr(explore.HeartbeatLease, "for_intent", _lease_factory(lease))
+    monkeypatch.setattr(
+        explore,
+        "_run_process",
+        lambda *_args, **_kwargs: ProcessResult(
+            0, '{"accepted":true,"data":{"description":"verified flag","confidence":0.8}}', ""
+        ),
+    )
+
+    outcome = explore.run_explore_task(
+        config,
+        client,
+        containers,
+        project,
+        "facts:\n- id: f001\n",
+        intent,
+        config.workers[0],
+        TaskCancellation(),
+    )
+
+    assert outcome == "success"
+    assert client.concluded == [("proj_001", "i001", "test-worker", "verified flag")]
+    assert client.concluded_confidences == [0.8]
+
+
 def test_explore_healthcheck_failure_releases_claim(monkeypatch) -> None:
     config = make_config()
     config.runtime.worker_healthcheck = "startup_and_task"

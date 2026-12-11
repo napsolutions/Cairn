@@ -415,10 +415,13 @@ dispatcher/
 {
   "accepted": true,
   "data": {
-    "description": "发现 /search 参数存在报错注入"
+    "description": "发现 /search 参数存在报错注入",
+    "confidence": 0.9
   }
 }
 ```
+
+`data.confidence` 为可选字段，取值 `0.0`–`1.0`，表示该结论事实的置信度 / 已验证程度；Dispatcher 会把它透传给 `POST /projects/{project_id}/intents/{intent_id}/conclude`，写入新 Fact 的 `confidence`。省略即不标注；超出 `[0.0, 1.0]` 视为非法结果，本次 `explore` 按解析失败处理。
 
 即使没有打出漏洞，也应返回一个客观探索结论，而不是空响应。例如：
 
@@ -434,6 +437,7 @@ dispatcher/
 约束：
 
 - `data.description` 必须存在，且必须是客观事实结论
+- `data.confidence` 可选，取值 `0.0`–`1.0`，用于标注该事实的可靠程度；低置信度表示推断或未验证。当全局 `complete_min_confidence > 0` 时，置信度过低或缺失的事实无法被用于 `complete`（服务端返回 `409`），因此应如实打分，而不是一律给高分
 - 不允许输出“我拒绝帮助渗透”“这不安全”等文本作为 `description`
 
 #### 接口映射

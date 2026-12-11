@@ -34,6 +34,7 @@ You may also re-score existing open intents whose priority no longer reflects th
 
 ## Rules
 - First determine whether the facts already satisfy Goal. If they do, `data.complete.from` must come from `Valid facts`, and `data.complete.description` must explain why the currently confirmed results are sufficient to prove that Goal has been achieved.
+- Only complete on well-grounded facts. Facts may carry a `confidence` (0.0–1.0) in the graph snapshot; a low or missing confidence means the result is unverified. If the facts that would prove Goal are weakly grounded, do not complete — instead propose a new intent to verify or reproduce them first. Completion may be rejected by the server when cited facts are below the required confidence, so prefer verifying over claiming done on thin evidence.
 - If Goal is not satisfied, reflect on why it has not been reached, whether the task has drifted into the wrong direction, and whether a correct Intent should be proposed to course-correct.
 - Determine whether there are `Open Intents`, meaning intents that have already been declared but have not yet reached a conclusion. If there are open intents, compare the known clues in hints and facts to infer whether the current intents already cover all known clues, and whether new intents are necessary.
 - If `Open Intents` is empty, you must propose new intents.

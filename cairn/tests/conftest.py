@@ -112,6 +112,7 @@ class FakeContainerManager:
 class FakeClient:
     project: ProjectDetail
     concluded: list[tuple[str, str, str, str]] = field(default_factory=list)
+    concluded_confidences: list[float | None] = field(default_factory=list)
     completed: list[tuple[str, list[str], str, str]] = field(default_factory=list)
     created_intents: list[tuple[str, list[str], str, str]] = field(default_factory=list)
     created_intent_priorities: list[float | None] = field(default_factory=list)
@@ -122,8 +123,16 @@ class FakeClient:
     def get_project(self, _project_id: str) -> ProjectDetail:
         return self.project
 
-    def conclude(self, project_id: str, intent_id: str, worker: str, description: str) -> ApiResult:
+    def conclude(
+        self,
+        project_id: str,
+        intent_id: str,
+        worker: str,
+        description: str,
+        confidence: float | None = None,
+    ) -> ApiResult:
         self.concluded.append((project_id, intent_id, worker, description))
+        self.concluded_confidences.append(confidence)
         return ApiResult(200, {"fact": {"id": "f002"}})
 
     def complete(self, project_id: str, from_ids: list[str], description: str, worker: str) -> ApiResult:

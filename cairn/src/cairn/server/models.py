@@ -8,11 +8,13 @@ from pydantic import BaseModel, Field, field_validator
 class Settings(BaseModel):
     intent_timeout: int = Field(ge=5)
     reason_timeout: int = Field(ge=5)
+    complete_min_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
 
 
 class Fact(BaseModel):
     id: str
     description: str
+    confidence: float | None = None
 
 
 class Intent(BaseModel):
@@ -191,6 +193,7 @@ class ReasonClaimRequest(BaseModel):
 class ConcludeRequest(BaseModel):
     worker: str
     description: str
+    confidence: float | None = None
 
     @field_validator("worker", "description")
     @classmethod
@@ -199,6 +202,15 @@ class ConcludeRequest(BaseModel):
         if not text:
             raise ValueError("must not be empty")
         return text
+
+    @field_validator("confidence")
+    @classmethod
+    def validate_confidence(cls, value: float | None) -> float | None:
+        if value is None:
+            return None
+        if not 0.0 <= value <= 1.0:
+            raise ValueError("confidence must be between 0.0 and 1.0")
+        return float(value)
 
 
 class CompleteRequest(BaseModel):

@@ -123,6 +123,7 @@ last_heartbeat_at  # 最近一次 reason 心跳时间
 ```
 id              # "origin" | "goal" | 系统生成（如 f001）
 description     # 客观事实描述
+confidence      # 可选的置信度，0.0–1.0 的浮点数；null 表示未标注；越大表示该事实越已验证、越可靠
 ```
 
 ### Intent
@@ -169,8 +170,9 @@ created_at
 ### Settings
 
 ```
-intent_timeout  # 单位秒，超过此时间无心跳则 worker 清空为 null
-reason_timeout  # 单位秒，超过此时间无心跳则 Project.reason 清空为 null
+intent_timeout          # 单位秒，超过此时间无心跳则 worker 清空为 null
+reason_timeout          # 单位秒，超过此时间无心跳则 Project.reason 清空为 null
+complete_min_confidence # 完成项目所需的最低事实置信度，0.0–1.0，默认 0 表示不设门槛
 ```
 
 ---
@@ -188,7 +190,8 @@ reason_timeout  # 单位秒，超过此时间无心跳则 Project.reason 清空�
 ```json
 {
   "intent_timeout": 5,
-  "reason_timeout": 5
+  "reason_timeout": 5,
+  "complete_min_confidence": 0.0
 }
 ```
 
@@ -196,14 +199,15 @@ reason_timeout  # 单位秒，超过此时间无心跳则 Project.reason 清空�
 
 #### PUT /settings
 
-更新全局配置。
+更新全局配置。`complete_min_confidence` 为可选项，取值 `0.0`–`1.0`，省略时按默认 `0.0`（不设门槛）处理。
 
 Body：
 
 ```json
 {
   "intent_timeout": 5,
-  "reason_timeout": 5
+  "reason_timeout": 5,
+  "complete_min_confidence": 0.0
 }
 ```
 
@@ -557,12 +561,15 @@ Body：
 
 `worker` 写入后永久保留，标识本次结论由谁产出。
 
+`confidence` 为可选字段，取值 `0.0`–`1.0`，表示该结论事实的置信度 / 已验证程度，`1.0` 表示直接证实（如读到的 flag、拿到的 shell、亲眼看到的命令输出），较低值表示推断或未验证；省略或传 `null` 表示未标注，超出 `[0.0, 1.0]` 返回 `422`。它会写入新 Fact 的 `confidence`，供后续读图与完成门槛判断使用。
+
 Body：
 
 ```json
 {
   "worker": "agent-B",
-  "description": "80端口运行 nginx 1.18，存在目录遍历"
+  "description": "80端口运行 nginx 1.18，存在目录遍历",
+  "confidence": 0.9
 }
 ```
 
@@ -572,7 +579,8 @@ Body：
 {
   "fact": {
     "id": "f002",
-    "description": "80端口运行 nginx 1.18，存在目录遍历"
+    "description": "80端口运行 nginx 1.18，存在目录遍历",
+    "confidence": 0.9
   },
   "intent": {
     "id": "i002",
@@ -595,6 +603,8 @@ Body：
 消费者判断某些 Facts 共同满足 goal 后调用，声明项目完成。原子操作。Complete 属于探索写操作，仅 `active` 项目允许；`stopped` 或 `completed` 返回 403。
 
 创建一条 `from` 指向所列 Facts、`to` 指向 `goal` 的已结论 Intent。完成声明无探索过程，服务端将 `creator` 和 `worker` 均设为请求中的 `worker` 值。Project 状态变为 `completed`，并立即清空当前 `project.reason`。
+
+**完成置信度门槛：** 当全局 `complete_min_confidence > 0` 时，`from` 中每个 Fact 的 `confidence` 都必须存在且不低于该门槛；只要有一个事实置信度为 `null` 或低于门槛，就返回 `409`，项目保持 `active`，不写完成边。门槛默认为 `0`，此时不做任何校验，保持“信任消费者判断”的原有行为。这让系统可以要求“完成必须建立在已验证事实之上”，避免某个未经证实的事实直接把项目判定为完成。
 
 如果后续外部验证发现这次完成判断有误，可再调用 `POST /projects/{project_id}/reopen` 撤销这条完成边，并把纠错信息写成新的 Fact 后继续探索。
 
@@ -673,7 +683,7 @@ Body：
 
 #### GET /projects/{project_id}/export?format=yaml
 
-返回项目图的 YAML 结构化快照，供消费者读取。不含 `last_heartbeat_at`。尚无结论的 Intent（`to=null`）出现在 YAML 中，`worker` 字段直接反映当前是否有消费者在处理。Intent 若设置了 `priority`，该字段也会出现在导出中，供消费者读图时判断探索优先级；未设置则省略该字段。`project.reason` 不在导出中出现，因为它是项目级协调状态，不属于事实图。读取时服务端仍会执行超时清理，因此导出结果反映的是清理后的当前状态。`created_at` 和 `concluded_at` 按服务端当前时区格式化为 `YYYY-MM-DD HH:mm:ss`。
+返回项目图的 YAML 结构化快照，供消费者读取。不含 `last_heartbeat_at`。尚无结论的 Intent（`to=null`）出现在 YAML 中，`worker` 字段直接反映当前是否有消费者在处理。Intent 若设置了 `priority`，该字段也会出现在导出中，供消费者读图时判断探索优先级；未设置则省略该字段。Fact 若设置了 `confidence`，同样会出现在导出中，供消费者判断事实的可靠程度；未设置则省略该字段。`project.reason` 不在导出中出现，因为它是项目级协调状态，不属于事实图。读取时服务端仍会执行超时清理，因此导出结果反映的是清理后的当前状态。`created_at` 和 `concluded_at` 按服务端当前时区格式化为 `YYYY-MM-DD HH:mm:ss`。
 
 ```yaml
 project:
