@@ -1,0 +1,15 @@
+# /etc/systemd/system/cairn-deploy.timer
+# Polls for new commits on the tracked branch. Pull-based = outbound only; no
+# inbound webhook to expose. Tune the cadence to taste.
+#   sudo systemctl enable --now cairn-deploy.timer
+[Unit]
+Description=Periodic Cairn pull-based deploy
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+# Catch up one missed run after downtime rather than many.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,25 @@
+# Copy to the deploy root as docker-compose.override.yaml (git-ignored on the
+# host) to harden the stack without touching the committed compose file.
+# Docker Compose merges it automatically.
+#
+#   cp deploy/owl/docker-compose.override.example.yaml docker-compose.override.yaml
+#
+# The committed compose publishes the server on 0.0.0.0:8000 (all interfaces).
+# On a lab box that is usually too open. Pin it to loopback (reach it via an SSH
+# tunnel) or to a specific LAN IP, and cap resources.
+services:
+  cairn-server:
+    ports:
+      # Loopback only — reach the UI with: ssh -L 8000:127.0.0.1:8000 owl
+      - "127.0.0.1:8000:8000"
+      # …or bind a specific LAN address instead, e.g.:
+      # - "<OWL_LAN_IP>:8000:8000"
+    deploy:
+      resources:
+        limits:
+          memory: 2g
+  cairn-dispatcher:
+    deploy:
+      resources:
+        limits:
+          memory: 2g
