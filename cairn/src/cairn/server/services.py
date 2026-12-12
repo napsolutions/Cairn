@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import datetime, timezone
 
@@ -230,6 +231,22 @@ def project_reason_from_row(row: sqlite3.Row) -> ProjectReason | None:
     )
 
 
+def mcp_vars_from_row(row: sqlite3.Row) -> dict[str, str]:
+    keys = row.keys()
+    if "mcp_vars" not in keys:
+        return {}
+    raw = row["mcp_vars"]
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    return {str(k): str(v) for k, v in parsed.items()}
+
+
 def project_meta_from_row(row: sqlite3.Row) -> ProjectMeta:
     return ProjectMeta(
         id=row["id"],
@@ -238,6 +255,7 @@ def project_meta_from_row(row: sqlite3.Row) -> ProjectMeta:
         bootstrap_enabled=bool(row["bootstrap_enabled"]),
         created_at=row["created_at"],
         reason=project_reason_from_row(row),
+        mcp_vars=mcp_vars_from_row(row),
     )
 
 

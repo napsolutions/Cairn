@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS projects (
     reason_worker TEXT,
     reason_trigger TEXT,
     reason_started_at TEXT,
-    reason_last_heartbeat_at TEXT
+    reason_last_heartbeat_at TEXT,
+    mcp_vars TEXT
 );
 
 CREATE TABLE IF NOT EXISTS facts (
@@ -107,6 +108,8 @@ def _ensure_project_columns(conn: sqlite3.Connection) -> None:
             conn.execute(
                 "UPDATE projects SET bootstrap_enabled = CASE WHEN bootstrap_mode = 'disabled' THEN 0 ELSE 1 END"
             )
+    if "mcp_vars" not in columns:
+        conn.execute("ALTER TABLE projects ADD COLUMN mcp_vars TEXT")
 
 
 def _ensure_intent_columns(conn: sqlite3.Connection) -> None:

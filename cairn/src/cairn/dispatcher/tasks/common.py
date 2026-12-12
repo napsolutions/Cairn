@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import time
 import uuid
 from dataclasses import dataclass
 
@@ -11,6 +10,7 @@ from cairn.dispatcher.runtime.cancellation import TaskCancellation
 from cairn.dispatcher.runtime.containers import ContainerManager
 from cairn.dispatcher.runtime.heartbeat import HeartbeatLease
 from cairn.dispatcher.runtime.process import ProcessResult
+from cairn.server.models import ProjectDetail
 
 PROCESS_COMMUNICATE_GRACE_SECONDS = 15
 LOG_PREVIEW_LIMIT = 1200
@@ -22,6 +22,16 @@ LOG = logging.getLogger(__name__)
 class ConcludeWriteResult:
     status: str
     fact_id: str | None = None
+
+
+def worker_template_vars(project: ProjectDetail) -> dict[str, str]:
+    """Resolved {name} values for a worker's MCP-server config placeholders.
+
+    The project's mcp_vars plus dispatcher-provided builtins (project_id).
+    Builtins win on a key clash; the server also forbids reserved keys in
+    mcp_vars, so this is belt-and-suspenders.
+    """
+    return {**project.project.mcp_vars, "project_id": project.project.id}
 
 
 def preview(text: str, limit: int = LOG_PREVIEW_LIMIT) -> str:

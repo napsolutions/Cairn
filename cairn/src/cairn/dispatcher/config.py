@@ -2,9 +2,16 @@ from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
 import json
+import re
 from importlib import resources
 from pathlib import Path
 from typing import Any, Literal
+
+# Placeholders in mcp_servers values, e.g. {sample_path}, resolved per project
+# from the project's mcp_vars plus dispatcher builtins. The name shape matches
+# the server's mcp_vars keys; actual values are resolved at launch.
+MCP_PLACEHOLDER_RE = re.compile(r"\{([^}]*)\}")
+MCP_PLACEHOLDER_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -259,7 +266,23 @@ class McpServerConfig(BaseModel):
                 raise ValueError("mcp server with url must not set args or env")
         elif self.type in ("http", "sse"):
             raise ValueError("mcp server with command must use type stdio or omit type")
+        for value in self._placeholder_sources():
+            for name in MCP_PLACEHOLDER_RE.findall(value):
+                if not MCP_PLACEHOLDER_NAME_RE.match(name):
+                    raise ValueError(
+                        f"invalid mcp server placeholder {{{name}}} (use lowercase {{name}})"
+                    )
         return self
+
+    def _placeholder_sources(self) -> list[str]:
+        values: list[str] = []
+        if self.command:
+            values.append(self.command)
+        values.extend(self.args)
+        values.extend(self.env.values())
+        if self.url:
+            values.append(self.url)
+        return values
 
 
 class ContainerConfig(BaseModel):

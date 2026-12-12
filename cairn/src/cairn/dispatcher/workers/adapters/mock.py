@@ -151,8 +151,8 @@ class MockDriver(SeedSessionDriver):
     def describe_health(self, worker: WorkerConfig) -> str:
         return "mock in-process healthcheck"
 
-    def build_execute(self, worker: WorkerConfig, prompt: str, session: str | None) -> DriverResult:
+    def build_execute(self, worker: WorkerConfig, prompt: str, session: str | None, template_vars: dict[str, str] | None = None) -> DriverResult:
         return DriverResult(argv=self._argv(worker, prompt), session=session)
 
-    def build_conclude(self, worker: WorkerConfig, prompt: str, session: str) -> list[str]:
+    def build_conclude(self, worker: WorkerConfig, prompt: str, session: str, template_vars: dict[str, str] | None = None) -> list[str]:
         return self._argv(worker, prompt)

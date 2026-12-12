@@ -54,7 +54,7 @@ class PiDriver(WorkerDriver):
         env = worker.env
         return f"POST {env['PI_BASE_URL']} (api={env['PI_PROVIDER_API']}, model={env['PI_MODEL']})"
 
-    def build_execute(self, worker: WorkerConfig, prompt: str, session: str | None) -> DriverResult:
+    def build_execute(self, worker: WorkerConfig, prompt: str, session: str | None, template_vars: dict[str, str] | None = None) -> DriverResult:
         if self.local:
             return DriverResult(argv=self._local_argv(worker, prompt, session), session=session)
         env = worker.env
@@ -73,7 +73,7 @@ class PiDriver(WorkerDriver):
         argv.extend(["-p", prompt])
         return DriverResult(argv=self._wrap_with_models(worker, argv), session=session)
 
-    def build_conclude(self, worker: WorkerConfig, prompt: str, session: str) -> list[str]:
+    def build_conclude(self, worker: WorkerConfig, prompt: str, session: str, template_vars: dict[str, str] | None = None) -> list[str]:
         if self.local:
             return self._local_argv(worker, prompt, session)
         env = worker.env

@@ -34,7 +34,7 @@ class CodexDriver(RegexSessionDriver):
     def describe_health(self, worker: WorkerConfig) -> str:
         return f"POST {worker.env['CODEX_BASE_URL']}/responses (model={worker.env['CODEX_MODEL']})"
 
-    def build_execute(self, worker: WorkerConfig, prompt: str, session: str | None) -> DriverResult:
+    def build_execute(self, worker: WorkerConfig, prompt: str, session: str | None, template_vars: dict[str, str] | None = None) -> DriverResult:
         if self.local:
             return DriverResult(
                 argv=[
@@ -70,7 +70,7 @@ class CodexDriver(RegexSessionDriver):
             ]
         )
 
-    def build_conclude(self, worker: WorkerConfig, prompt: str, session: str) -> list[str]:
+    def build_conclude(self, worker: WorkerConfig, prompt: str, session: str, template_vars: dict[str, str] | None = None) -> list[str]:
         if self.local:
             return [
                 "codex",

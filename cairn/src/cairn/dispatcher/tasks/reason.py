@@ -22,6 +22,7 @@ from cairn.dispatcher.tasks.common import (
     preview,
     run_worker_process,
     task_healthcheck_enabled,
+    worker_template_vars,
     write_graph_snapshot_reference,
 )
 from cairn.dispatcher.workers.registry import get_driver
@@ -170,7 +171,7 @@ def run_reason_task(
         )
 
         session = driver.prepare_session()
-        command = driver.build_execute(worker, prompt, session)
+        command = driver.build_execute(worker, prompt, session, worker_template_vars(project))
         execute_started = time.perf_counter()
         result = run_worker_process(
             container_manager,

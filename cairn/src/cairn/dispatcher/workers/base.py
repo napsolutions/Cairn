@@ -40,11 +40,23 @@ class WorkerDriver(abc.ABC):
         return "in-process API ping"
 
     @abc.abstractmethod
-    def build_execute(self, worker: WorkerConfig, prompt: str, session: str | None) -> DriverResult:
+    def build_execute(
+        self,
+        worker: WorkerConfig,
+        prompt: str,
+        session: str | None,
+        template_vars: dict[str, str] | None = None,
+    ) -> DriverResult:
         raise NotImplementedError
 
     @abc.abstractmethod
-    def build_conclude(self, worker: WorkerConfig, prompt: str, session: str) -> list[str]:
+    def build_conclude(
+        self,
+        worker: WorkerConfig,
+        prompt: str,
+        session: str,
+        template_vars: dict[str, str] | None = None,
+    ) -> list[str]:
         raise NotImplementedError
 
     def extract_session(self, session: str | None, stdout: str, stderr: str) -> str | None:
