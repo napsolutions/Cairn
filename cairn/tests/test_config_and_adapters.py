@@ -114,12 +114,21 @@ def test_malware_re_static_example_config_loads() -> None:
     # Samples reach the analyst via a read-only bind mount, not a baked-in image.
     sample_mounts = [m for m in config.container.mounts if m.target == "/samples"]
     assert len(sample_mounts) == 1 and sample_mounts[0].read_only is True
-    # Ghidra is wired as an MCP server on every worker, and emitted as CLI flags.
+    # Ghidra is wired as an MCP server on every worker, and its {sample_path}
+    # placeholder is resolved per project from mcp_vars at launch.
     for worker in config.workers:
         assert "ghidra" in worker.mcp_servers
         assert worker.mcp_servers["ghidra"].command == "ghidra-mcp"
-        argv = ClaudeCodeDriver().build_execute(worker, "p", "s").argv
+        # Without the project's sample_path the launch fails closed.
+        with pytest.raises(ValueError, match="sample_path"):
+            ClaudeCodeDriver().build_execute(worker, "p", "s")
+        argv = ClaudeCodeDriver().build_execute(
+            worker, "p", "s", {"sample_path": "/samples/abc", "project_id": "proj_001"}
+        ).argv
         assert "--mcp-config" in argv and "--strict-mcp-config" in argv
+        payload = json.loads(argv[argv.index("--mcp-config") + 1])
+        assert "/samples/abc" in payload["mcpServers"]["ghidra"]["args"]
+        assert "{sample_path}" not in payload["mcpServers"]["ghidra"]["args"]
 
 
 def test_verify_task_config_is_optional_and_bounds_min_confidence() -> None:
@@ -315,3 +324,37 @@ def test_claudecode_driver_without_mcp_servers_has_no_flags() -> None:
     argv = ClaudeCodeDriver().build_execute(_claudecode_worker(), "prompt", "sess").argv
     assert "--mcp-config" not in argv
     assert "--strict-mcp-config" not in argv
+
+
+def test_mcp_config_substitutes_placeholders_from_template_vars() -> None:
+    worker = _claudecode_worker(
+        {"ghidra": {"command": "ghidra-mcp", "args": ["--binary", "{sample_path}"],
+                    "env": {"TAG": "{project_id}"}}}
+    )
+    argv = ClaudeCodeDriver().build_conclude(
+        worker, "p", "sess", {"sample_path": "/samples/x", "project_id": "proj_007"}
+    )
+    payload = json.loads(argv[argv.index("--mcp-config") + 1])
+    ghidra = payload["mcpServers"]["ghidra"]
+    assert ghidra["args"] == ["--binary", "/samples/x"]
+    assert ghidra["env"]["TAG"] == "proj_007"
+
+
+def test_mcp_config_missing_placeholder_fails_closed() -> None:
+    worker = _claudecode_worker(
+        {"ghidra": {"command": "ghidra-mcp", "args": ["--binary", "{sample_path}"]}}
+    )
+    with pytest.raises(ValueError, match="sample_path"):
+        ClaudeCodeDriver().build_execute(worker, "p", "sess", {"project_id": "proj_001"})
+
+
+def test_mcp_server_config_rejects_bad_placeholder_syntax() -> None:
+    from cairn.dispatcher.config import McpServerConfig
+
+    for bad in (
+        {"command": "x", "args": ["{Bad}"]},        # uppercase
+        {"command": "x", "args": ["{sample path}"]},  # space
+        {"command": "{1st}"},                         # leading digit
+    ):
+        with pytest.raises(ValidationError):
+            McpServerConfig.model_validate(bad)

@@ -114,6 +114,7 @@ status          # "active" | "stopped" | "completed"
 bootstrap_enabled  # 是否允许消费者在初始态运行 bootstrap，默认 true
 created_at
 reason          # 当前项目级 reason lease，null 表示当前无人执行 reason
+mcp_vars        # 每项目的 MCP 占位符取值表（key→value），默认 {}；对 server 透明，由 dispatcher 消费
 ```
 
 ### Project.reason
@@ -255,7 +256,7 @@ Body：
 
 #### POST /projects
 
-创建新项目。`origin` 和 `goal` 写入 `facts` 作为特殊 Fact。`hints` 可选。`bootstrap_enabled` 可选，默认为 `true`；为 `false` 时消费者跳过 bootstrap。即使为 `true`，消费者没有 bootstrap 能力时也可直接进入 reason。
+创建新项目。`origin` 和 `goal` 写入 `facts` 作为特殊 Fact。`hints` 可选。`bootstrap_enabled` 可选，默认为 `true`；为 `false` 时消费者跳过 bootstrap。即使为 `true`，消费者没有 bootstrap 能力时也可直接进入 reason。`mcp_vars` 可选，默认 `{}`：每项目的 MCP 占位符取值表，供 dispatcher 解析 `mcp_servers` 中的 `{name}`。key 形如 `[a-z][a-z0-9_]*`，`project_id` 为保留名，value 为非空字符串（server 会 strip 两端空白），对 server 透明。
 
 Body：
 
@@ -265,6 +266,7 @@ Body：
   "origin": "目标 http://192.168.1.10",
   "goal": "拿到 flag",
   "bootstrap_enabled": true,
+  "mcp_vars": { "sample_path": "/samples/9f2a...e1" },
   "hints": [
     { "content": "优先看 web 服务", "creator": "human" },
     { "content": "注意 80 端口", "creator": "human" }

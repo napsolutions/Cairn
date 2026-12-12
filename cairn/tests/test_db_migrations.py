@@ -152,3 +152,35 @@ def test_configure_maps_disabled_bootstrap_mode_to_false(tmp_path, monkeypatch) 
         ("proj_001", 0),
         ("proj_002", 1),
     ]
+
+
+def test_configure_adds_mcp_vars_to_legacy_projects_table(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "legacy_mcp_vars.db"
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE projects (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'active',
+                bootstrap_enabled INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                reason_worker TEXT,
+                reason_trigger TEXT,
+                reason_started_at TEXT,
+                reason_last_heartbeat_at TEXT
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO projects (id, title, created_at) VALUES ('proj_001', 'legacy', '2026-01-01T00:00:00Z')"
+        )
+
+    monkeypatch.setattr(db, "_db_path", None)
+    db.configure(path)
+
+    with db.get_conn() as conn:
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(projects)")}
+        row = conn.execute("SELECT mcp_vars FROM projects WHERE id = 'proj_001'").fetchone()
+    assert "mcp_vars" in columns
+    assert row["mcp_vars"] is None

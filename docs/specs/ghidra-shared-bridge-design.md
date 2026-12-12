@@ -1,9 +1,15 @@
 # Design sketch: Ghidra across many samples (the "shared bridge")
 
-> Status: **sketch / RFC**. This proposes how to lift the "one binary per
-> dispatcher run" limitation called out in
+> Status: **increment 1 implemented**; the rest is RFC. This lifts the "one
+> binary per dispatcher run" limitation called out in
 > [`../guides/malware-re-static-analysis.md`](../guides/malware-re-static-analysis.md).
-> Nothing here is built yet. It exists to agree on an architecture before code.
+>
+> **Decided:** the sample reference is a **generic per-project `mcp_vars` map**
+> (open question 1), not a Ghidra-specific field — it future-proofs other MCP
+> servers. **Shipped (A, per-project sample binding):** projects carry `mcp_vars`
+> (server), `mcp_servers` values take `{name}` placeholders resolved per project
+> (plus the `project_id` builtin), resolution fails closed on a missing value.
+> **Still RFC:** warm/persistent analysis (B) and the standalone service (C).
 
 ## Goal
 
@@ -185,9 +191,9 @@ surface is needed to adopt it later.
 
 ## Suggested phasing
 
-1. **Per-project sample binding (A).** Structured sample ref + placeholder
-   templating + task-layer threading. Delivers "many samples, one dispatcher."
-   Re-analysis per task is accepted and documented.
+1. **Per-project sample binding (A). ✅ Implemented.** Generic `mcp_vars` +
+   placeholder templating + task-layer threading. Delivers "many samples, one
+   dispatcher." Re-analysis per task is accepted and documented.
 2. **Warm persistence (B1): persisted `--project` dir** + writable per-project
    volume + import lock. Removes repeated analysis cost.
 3. **Warm persistence (B2): long-lived HTTP GhidraMCP** over the `url` transport,

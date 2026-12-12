@@ -22,6 +22,7 @@ from cairn.dispatcher.tasks.common import (
     preview,
     run_worker_process,
     task_healthcheck_enabled,
+    worker_template_vars,
     write_conclude_result,
     write_conclude_result_with_fact_id,
 )
@@ -95,7 +96,7 @@ def run_bootstrap_task(
         )
 
         session = driver.prepare_session()
-        execute = driver.build_execute(worker, prompt, session)
+        execute = driver.build_execute(worker, prompt, session, worker_template_vars(project))
         session = execute.session
         execute_started = time.perf_counter()
         first = run_worker_process(
@@ -290,7 +291,7 @@ def _try_conclude_fallback(
         load_prompt(config.runtime.prompt_group, "bootstrap_conclude.md"),
         _bootstrap_prompt_replacements(project),
     )
-    conclude_argv = driver.build_conclude(worker, prompt, session)
+    conclude_argv = driver.build_conclude(worker, prompt, session, worker_template_vars(project))
     LOG.info("starting bootstrap conclude fallback project=%s intent=%s worker=%s", project.project.id, intent.id, worker.name)
     conclude_started = time.perf_counter()
     result = run_worker_process(

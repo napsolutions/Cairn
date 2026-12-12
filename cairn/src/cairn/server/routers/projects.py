@@ -1,3 +1,5 @@
+import json
+
 from fastapi import APIRouter, HTTPException
 
 from cairn.server.db import get_conn
@@ -27,6 +29,7 @@ from cairn.server.services import (
     get_completion_intent_or_409,
     get_project_or_404,
     intent_to_model,
+    mcp_vars_from_row,
     next_fact_id,
     next_hint_id,
     next_intent_id,
@@ -65,6 +68,7 @@ def list_projects():
                 bootstrap_enabled=bool(row["bootstrap_enabled"]),
                 created_at=row["created_at"],
                 reason=project_reason_from_row(row),
+                mcp_vars=mcp_vars_from_row(row),
                 fact_count=row["fact_count"],
                 intent_count=row["intent_count"],
                 working_intent_count=row["working_intent_count"],
@@ -82,8 +86,8 @@ def create_project(body: CreateProjectRequest):
         now = utcnow()
 
         conn.execute(
-            "INSERT INTO projects (id, title, status, bootstrap_enabled, created_at) VALUES (?, ?, 'active', ?, ?)",
-            (pid, body.title, body.bootstrap_enabled, now),
+            "INSERT INTO projects (id, title, status, bootstrap_enabled, created_at, mcp_vars) VALUES (?, ?, 'active', ?, ?, ?)",
+            (pid, body.title, body.bootstrap_enabled, now, json.dumps(body.mcp_vars) if body.mcp_vars else None),
         )
         conn.execute(
             "INSERT INTO facts (id, project_id, description) VALUES (?, ?, ?)",
@@ -112,6 +116,7 @@ def create_project(body: CreateProjectRequest):
                 bootstrap_enabled=body.bootstrap_enabled,
                 created_at=now,
                 reason=None,
+                mcp_vars=body.mcp_vars,
             ),
             facts=[
                 Fact(id="origin", description=body.origin),

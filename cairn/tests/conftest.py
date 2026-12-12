@@ -175,6 +175,8 @@ class FakeDriver:
     def __init__(self) -> None:
         self.execute_prompts: list[str] = []
         self.conclude_prompts: list[str] = []
+        self.execute_template_vars: list[dict | None] = []
+        self.conclude_template_vars: list[dict | None] = []
         self.health = HealthResult(ok=True, status=200, detail="")
 
     def supports_conclude(self) -> bool:
@@ -186,12 +188,18 @@ class FakeDriver:
     def check_health(self, _worker, *, timeout: float) -> HealthResult:
         return self.health
 
-    def build_execute(self, _worker, prompt: str, session: str | None) -> DriverResult:
+    def build_execute(
+        self, _worker, prompt: str, session: str | None, template_vars: dict | None = None
+    ) -> DriverResult:
         self.execute_prompts.append(prompt)
+        self.execute_template_vars.append(template_vars)
         return DriverResult(["execute"], session=session)
 
-    def build_conclude(self, _worker, prompt: str, _session: str) -> list[str]:
+    def build_conclude(
+        self, _worker, prompt: str, _session: str, template_vars: dict | None = None
+    ) -> list[str]:
         self.conclude_prompts.append(prompt)
+        self.conclude_template_vars.append(template_vars)
         return ["conclude"]
 
     def extract_session(self, session: str | None, _stdout: str, _stderr: str) -> str | None:

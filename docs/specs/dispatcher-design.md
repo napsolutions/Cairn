@@ -1015,6 +1015,7 @@ codex exec resume "{session}" --dangerously-bypass-approvals-and-sandbox --model
 补充：
 
 - `mcp_servers` 每一项是一个 MCP server：stdio 传输填 `command`（可选 `args`、`env`），http/sse 传输填 `url` 和 `type`，两者互斥。`env` 仅存放非敏感配置（如 `GHIDRA_INSTALL_DIR`），不要放凭证。`claudecode` driver 会把它序列化为 `--mcp-config <json> --strict-mcp-config` 传给 Agent CLI，因此 dispatcher 配置是唯一来源，镜像内自带的 MCP 配置会被忽略。
+- `mcp_servers` 的 `command`/`args`/`env`/`url` 中可用 `{name}` 占位符（名字形如 `[a-z][a-z0-9_]*`），在每次启动任务时按**项目**解析：取值来自该项目的 `mcp_vars`（见 server 协议 `POST /projects` 的 `mcp_vars`）加上 dispatcher 内置变量 `project_id`。因此一个 dispatcher 可分析多个样本——每个项目的容器用各自的 `{sample_path}` 启动 Ghidra。占位符若无对应取值则启动直接报错（fail closed），不会把空值交给工具。
 - Worker 选择顺序是：先过滤任务类型、`max_running` 和处于本地 `retry_after` 窗口内的 Worker，再按 `priority`，同优先级优先选当前运行数更少的，最后随机；`bootstrap` 和 `explore` 都会先 claim，再启动任务；当 `runtime.worker_healthcheck=startup_and_task` 时，真正启动前会做一次健康检查，失败的 Worker 会进入短暂不可选窗口；进入 `bootstrap_conclude` / `explore_conclude` fallback 时不再重复健康检查
 - 健康检查、执行命令、session 提取、二阶段 `conclude` 都由对应 driver 代码负责
 - prompt 内容从代码工程里的 markdown 资源加载

@@ -1,8 +1,38 @@
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
+
+
+# mcp_vars keys double as MCP-config placeholders ({key}); keep them to a safe
+# identifier shape. `project_id` is reserved for a dispatcher-provided builtin.
+MCP_VAR_KEY_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+RESERVED_MCP_VAR_KEYS = frozenset({"project_id"})
+MAX_MCP_VARS = 32
+MAX_MCP_VAR_KEY_LEN = 64
+MAX_MCP_VAR_VALUE_LEN = 1024
+
+
+def validate_mcp_vars(value: dict[str, str]) -> dict[str, str]:
+    if len(value) > MAX_MCP_VARS:
+        raise ValueError(f"at most {MAX_MCP_VARS} mcp_vars allowed")
+    cleaned: dict[str, str] = {}
+    for key, raw in value.items():
+        if not MCP_VAR_KEY_RE.match(key) or len(key) > MAX_MCP_VAR_KEY_LEN:
+            raise ValueError(f"invalid mcp_vars key: {key!r} (use ^[a-z][a-z0-9_]*$)")
+        if key in RESERVED_MCP_VAR_KEYS:
+            raise ValueError(f"mcp_vars key {key!r} is reserved")
+        if not isinstance(raw, str):
+            raise ValueError(f"mcp_vars value for {key!r} must be a string")
+        text = raw.strip()
+        if not text:
+            raise ValueError(f"mcp_vars value for {key!r} must not be empty")
+        if len(text) > MAX_MCP_VAR_VALUE_LEN:
+            raise ValueError(f"mcp_vars value for {key!r} is too long")
+        cleaned[key] = text
+    return cleaned
 
 
 class Settings(BaseModel):
@@ -53,6 +83,9 @@ class ProjectMeta(BaseModel):
     bootstrap_enabled: bool
     created_at: str
     reason: ProjectReason | None = None
+    # Per-project substitution values for worker MCP-server config placeholders
+    # (e.g. {sample_path}). Consumed by the dispatcher, opaque to the server.
+    mcp_vars: dict[str, str] = Field(default_factory=dict)
 
 
 class ProjectSummary(ProjectMeta):
@@ -89,6 +122,7 @@ class CreateProjectRequest(BaseModel):
     goal: str
     bootstrap_enabled: bool = True
     hints: list[CreateHintInline] | None = None
+    mcp_vars: dict[str, str] = Field(default_factory=dict)
 
     @field_validator("title", "origin", "goal")
     @classmethod
@@ -97,6 +131,11 @@ class CreateProjectRequest(BaseModel):
         if not text:
             raise ValueError("must not be empty")
         return text
+
+    @field_validator("mcp_vars")
+    @classmethod
+    def validate_mcp_vars_field(cls, value: dict[str, str]) -> dict[str, str]:
+        return validate_mcp_vars(value)
 
 
 class CreateHintRequest(BaseModel):

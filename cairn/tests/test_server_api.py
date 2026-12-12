@@ -378,3 +378,41 @@ def test_project_creation_rejects_invalid_bootstrap_enabled(client: TestClient) 
     )
 
     assert response.status_code == 422
+
+
+def test_project_persists_and_returns_mcp_vars(client: TestClient) -> None:
+    response = client.post(
+        "/projects",
+        json={
+            "title": "with mcp vars",
+            "origin": "start",
+            "goal": "finish",
+            "mcp_vars": {"sample_path": "  /samples/abc  "},
+        },
+    )
+    assert response.status_code == 201
+    # Values are stripped; returned on create and on detail fetch.
+    assert response.json()["project"]["mcp_vars"] == {"sample_path": "/samples/abc"}
+    project_id = response.json()["project"]["id"]
+    detail = client.get(f"/projects/{project_id}").json()
+    assert detail["project"]["mcp_vars"] == {"sample_path": "/samples/abc"}
+
+
+def test_project_defaults_mcp_vars_to_empty(client: TestClient) -> None:
+    project_id = _create_project(client)
+    detail = client.get(f"/projects/{project_id}").json()
+    assert detail["project"]["mcp_vars"] == {}
+
+
+def test_project_rejects_reserved_and_malformed_mcp_vars(client: TestClient) -> None:
+    for bad in (
+        {"project_id": "nope"},        # reserved builtin
+        {"Bad": "x"},                  # uppercase key
+        {"sample path": "x"},          # space in key
+        {"sample_path": ""},           # empty value
+    ):
+        response = client.post(
+            "/projects",
+            json={"title": "bad", "origin": "s", "goal": "f", "mcp_vars": bad},
+        )
+        assert response.status_code == 422, bad
