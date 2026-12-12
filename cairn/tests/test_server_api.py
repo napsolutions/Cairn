@@ -406,10 +406,11 @@ def test_project_defaults_mcp_vars_to_empty(client: TestClient) -> None:
 
 def test_project_rejects_reserved_and_malformed_mcp_vars(client: TestClient) -> None:
     for bad in (
-        {"project_id": "nope"},        # reserved builtin
-        {"Bad": "x"},                  # uppercase key
-        {"sample path": "x"},          # space in key
-        {"sample_path": ""},           # empty value
+        {"project_id": "nope"},            # reserved builtin
+        {"project_scratch_dir": "/x"},     # reserved builtin
+        {"Bad": "x"},                      # uppercase key
+        {"sample path": "x"},              # space in key
+        {"sample_path": ""},               # empty value
     ):
         response = client.post(
             "/projects",

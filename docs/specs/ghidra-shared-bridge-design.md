@@ -9,7 +9,13 @@
 > servers. **Shipped (A, per-project sample binding):** projects carry `mcp_vars`
 > (server), `mcp_servers` values take `{name}` placeholders resolved per project
 > (plus the `project_id` builtin), resolution fails closed on a missing value.
-> **Still RFC:** warm/persistent analysis (B) and the standalone service (C).
+> **Shipped (B1, warm persistence for the single-worker case):** a
+> `{project_scratch_dir}` builtin gives each project a stable, container-local
+> directory across its task execs, so Ghidra's `--project` database is written
+> once and reused. Because Ghidra locks a project, this requires
+> `max_project_workers: 1` while a warm dir is shared (see Concurrency).
+> **Still RFC:** concurrent-warm analysis (B2, a long-lived in-container Ghidra
+> server over the `url` transport) and the standalone service (C).
 
 ## Goal
 
@@ -166,9 +172,10 @@ surface is needed to adopt it later.
   substitute placeholders; fail closed on a missing value.
 - **Task layer (`tasks/*.py`, `workers/base.py`):** build `template_vars` from the
   in-scope `project` and thread it into `build_execute`/`build_conclude`.
-- **Runtime (`containers.py`):** a per-project **writable** Ghidra-project volume
-  (new config, distinct from read-only `mounts`); teardown tied to
-  `completed_action`.
+- **Runtime (`containers.py`):** B1 needs no new mount — the per-project
+  container's own writable layer under `{project_scratch_dir}` suffices, torn down
+  with the container per `completed_action`. A writable named volume is only
+  needed if warm state must survive container *removal* (future).
 - **Image (`container/malware-re/Dockerfile`):** either keep stdio + `--project`,
   or add an entrypoint that starts a warm streamable-HTTP GhidraMCP once per
   container.
@@ -194,9 +201,20 @@ surface is needed to adopt it later.
 1. **Per-project sample binding (A). ✅ Implemented.** Generic `mcp_vars` +
    placeholder templating + task-layer threading. Delivers "many samples, one
    dispatcher." Re-analysis per task is accepted and documented.
-2. **Warm persistence (B1): persisted `--project` dir** + writable per-project
-   volume + import lock. Removes repeated analysis cost.
-3. **Warm persistence (B2): long-lived HTTP GhidraMCP** over the `url` transport,
-   for projects where even per-task server spin-up hurts.
+2. **Warm persistence (B1): persisted `--project` dir. ✅ Implemented.** The
+   `{project_scratch_dir}` builtin resolves to a per-project, container-local path
+   that is stable across the project's task execs, so Ghidra reuses its saved
+   analysis. No writable *mount* is needed — the per-project container's own
+   writable layer holds it, torn down per `completed_action`. **Caveat:** Ghidra
+   locks a `--project`, so this is safe only with `max_project_workers: 1` (or a
+   distinct scratch dir per concurrent task, which forgoes reuse). Whether
+   GhidraMCP headless auto-creates the dir and reuses analysis is left to verify
+   in-lab (same bar as the image recipe).
+3. **Warm persistence (B2): long-lived HTTP GhidraMCP** over the `url` transport —
+   one server per container holds the analyzed program in memory, so concurrent
+   tasks share it without the project-lock contention of B1. This needs the
+   dispatcher to start/stop an in-container service (a new concept: lifecycle,
+   health, teardown, and passing it the per-project `{sample_path}`), so it wants
+   its own design pass before implementation.
 4. **(Later, optional) standalone bridge service (C)** if central scaling is ever
    needed.
