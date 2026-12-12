@@ -1010,9 +1010,11 @@ codex exec resume "{session}" --dangerously-bypass-approvals-and-sandbox --model
 | `max_running` | 是 | 该 Worker 自身的并发上限 |
 | `priority` | 是 | 当前任务类型的候选 Worker 中，数字越小优先级越高 |
 | `env` | 是 | 该 Worker 的变量表；具体必需 key 由对应 driver 决定并在启动时校验 |
+| `mcp_servers` | 否 | 暴露给该 Worker Agent 的 MCP server 表（name → server）；默认空。目前仅 `claudecode` driver 消费，配置在其他 type 上会被拒绝。典型用途是逆向工具（如 GhidraMCP）|
 
 补充：
 
+- `mcp_servers` 每一项是一个 MCP server：stdio 传输填 `command`（可选 `args`、`env`），http/sse 传输填 `url` 和 `type`，两者互斥。`env` 仅存放非敏感配置（如 `GHIDRA_INSTALL_DIR`），不要放凭证。`claudecode` driver 会把它序列化为 `--mcp-config <json> --strict-mcp-config` 传给 Agent CLI，因此 dispatcher 配置是唯一来源，镜像内自带的 MCP 配置会被忽略。
 - Worker 选择顺序是：先过滤任务类型、`max_running` 和处于本地 `retry_after` 窗口内的 Worker，再按 `priority`，同优先级优先选当前运行数更少的，最后随机；`bootstrap` 和 `explore` 都会先 claim，再启动任务；当 `runtime.worker_healthcheck=startup_and_task` 时，真正启动前会做一次健康检查，失败的 Worker 会进入短暂不可选窗口；进入 `bootstrap_conclude` / `explore_conclude` fallback 时不再重复健康检查
 - 健康检查、执行命令、session 提取、二阶段 `conclude` 都由对应 driver 代码负责
 - prompt 内容从代码工程里的 markdown 资源加载
@@ -1084,6 +1086,11 @@ workers:
       ANTHROPIC_MODEL: "claude-sonnet-4-6"
       ANTHROPIC_BASE_URL: "https://api.example.com"
       ANTHROPIC_AUTH_TOKEN: "sk-ant-worker-b"
+    mcp_servers:            # optional; claudecode only. e.g. Ghidra via GhidraMCP (headless)
+      ghidra:
+        command: "ghidra-mcp"
+        args: ["--headless", "--extension-jar", "/opt/ghidramcp/GhidraMCP.jar", "--binary", "/samples/<SAMPLE>"]
+        env: { GHIDRA_INSTALL_DIR: "/opt/ghidra" }
 
   - name: "codex-gpt54"
     type: "codex"

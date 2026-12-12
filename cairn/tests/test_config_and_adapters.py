@@ -11,6 +11,7 @@ from cairn.dispatcher.config import (
     resolve_mock_behavior,
     validate_prompt_resources,
 )
+from cairn.dispatcher.workers.adapters.claudecode import ClaudeCodeDriver
 from cairn.dispatcher.workers.adapters.codex import CodexDriver
 from cairn.dispatcher.workers.adapters.pi import PiDriver
 
@@ -113,6 +114,12 @@ def test_malware_re_static_example_config_loads() -> None:
     # Samples reach the analyst via a read-only bind mount, not a baked-in image.
     sample_mounts = [m for m in config.container.mounts if m.target == "/samples"]
     assert len(sample_mounts) == 1 and sample_mounts[0].read_only is True
+    # Ghidra is wired as an MCP server on every worker, and emitted as CLI flags.
+    for worker in config.workers:
+        assert "ghidra" in worker.mcp_servers
+        assert worker.mcp_servers["ghidra"].command == "ghidra-mcp"
+        argv = ClaudeCodeDriver().build_execute(worker, "p", "s").argv
+        assert "--mcp-config" in argv and "--strict-mcp-config" in argv
 
 
 def test_verify_task_config_is_optional_and_bounds_min_confidence() -> None:
@@ -215,3 +222,96 @@ def test_codex_driver_execute_argv_passes_model_endpoint_and_prompt() -> None:
     assert "gpt-test" in argv
     assert 'model_providers.cairn.base_url="http://api/v1"' in argv
     assert argv[-2:] == ["--", "prompt"]
+
+
+def _claudecode_worker(mcp_servers: dict | None = None) -> WorkerConfig:
+    payload = {
+        "name": "cc",
+        "type": "claudecode",
+        "task_types": ["explore"],
+        "max_running": 1,
+        "priority": 0,
+        "env": {
+            "ANTHROPIC_MODEL": "model",
+            "ANTHROPIC_BASE_URL": "http://api",
+            "ANTHROPIC_AUTH_TOKEN": "secret",
+        },
+    }
+    if mcp_servers is not None:
+        payload["mcp_servers"] = mcp_servers
+    return WorkerConfig.model_validate(payload)
+
+
+def test_mcp_server_config_validates_transport() -> None:
+    from cairn.dispatcher.config import McpServerConfig
+
+    stdio = McpServerConfig.model_validate(
+        {"command": "ghidra-mcp", "args": ["--headless"], "env": {"GHIDRA_INSTALL_DIR": "/opt/ghidra"}}
+    )
+    assert stdio.command == "ghidra-mcp"
+
+    remote = McpServerConfig.model_validate({"type": "http", "url": "http://127.0.0.1:8081/mcp"})
+    assert remote.url.endswith("/mcp")
+
+    for bad in (
+        {},  # neither command nor url
+        {"command": "x", "url": "http://h"},  # both
+        {"url": "http://h", "args": ["--x"]},  # url with args
+        {"url": "http://h", "type": "stdio"},  # url with stdio type
+        {"command": "x", "type": "http"},  # command with remote type
+    ):
+        with pytest.raises(ValidationError):
+            McpServerConfig.model_validate(bad)
+
+
+def test_worker_rejects_mcp_servers_on_non_claudecode() -> None:
+    with pytest.raises(ValidationError, match="only supported for claudecode"):
+        WorkerConfig.model_validate(
+            {
+                "name": "codex",
+                "type": "codex",
+                "task_types": ["reason"],
+                "max_running": 1,
+                "priority": 0,
+                "env": {
+                    "CODEX_MODEL": "m",
+                    "CODEX_BASE_URL": "http://api/v1",
+                    "OPENAI_API_KEY": "secret",
+                },
+                "mcp_servers": {"ghidra": {"command": "ghidra-mcp"}},
+            }
+        )
+
+
+def test_claudecode_driver_emits_mcp_config_flags() -> None:
+    worker = _claudecode_worker(
+        {
+            "ghidra": {
+                "command": "ghidra-mcp",
+                "args": ["--headless", "--binary", "/samples/target"],
+                "env": {"GHIDRA_INSTALL_DIR": "/opt/ghidra"},
+            }
+        }
+    )
+
+    for argv in (
+        ClaudeCodeDriver().build_execute(worker, "prompt", "sess").argv,
+        ClaudeCodeDriver().build_conclude(worker, "prompt", "sess"),
+    ):
+        assert "--mcp-config" in argv
+        assert "--strict-mcp-config" in argv
+        # The flags sit before the -p terminator so the prompt stays last.
+        assert argv.index("--mcp-config") < argv.index("-p")
+        payload = json.loads(argv[argv.index("--mcp-config") + 1])
+        ghidra = payload["mcpServers"]["ghidra"]
+        assert ghidra["type"] == "stdio"
+        assert ghidra["command"] == "ghidra-mcp"
+        assert ghidra["args"] == ["--headless", "--binary", "/samples/target"]
+        assert ghidra["env"]["GHIDRA_INSTALL_DIR"] == "/opt/ghidra"
+        assert argv[-3:] == ["-p", "--", "prompt"]
+
+
+def test_claudecode_driver_without_mcp_servers_has_no_flags() -> None:
+    argv = ClaudeCodeDriver().build_execute(_claudecode_worker(), "prompt", "sess").argv
+    assert "--mcp-config" not in argv
+    assert "--strict-mcp-config" not in argv

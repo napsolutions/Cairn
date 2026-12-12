@@ -221,6 +221,47 @@ class MountConfig(BaseModel):
         return value
 
 
+class McpServerConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # An MCP server made available to the worker agent inside the project
+    # container. The agent reaches its tools through the worker CLI's MCP client.
+    #
+    # Two transports are supported:
+    #   * stdio: set `command` (and optional `args`), and the server is launched
+    #     as a subprocess of the agent. The command and any paths it references
+    #     must resolve inside the worker image.
+    #   * http/sse: set `url` (and `type`), pointing at a server already listening
+    #     inside the container (e.g. a Ghidra plugin bridge started by the image).
+    #
+    # The primary use is reverse-engineering tooling such as GhidraMCP; see the
+    # malware-re RE worker image recipe. `env` is for non-secret configuration
+    # only (e.g. GHIDRA_INSTALL_DIR) because it is serialized into the launch
+    # config passed to the agent CLI; never put credentials here.
+    command: str | None = None
+    args: list[str] = Field(default_factory=list)
+    env: dict[str, str] = Field(default_factory=dict)
+    url: str | None = None
+    type: Literal["stdio", "http", "sse"] | None = None
+
+    @model_validator(mode="after")
+    def validate_transport(self) -> "McpServerConfig":
+        has_command = bool(self.command and self.command.strip())
+        has_url = bool(self.url and self.url.strip())
+        if has_command and has_url:
+            raise ValueError("mcp server must set either command (stdio) or url (http/sse), not both")
+        if not has_command and not has_url:
+            raise ValueError("mcp server must set command (stdio) or url (http/sse)")
+        if has_url:
+            if self.type == "stdio":
+                raise ValueError("mcp server with url must use type http or sse")
+            if self.args or self.env:
+                raise ValueError("mcp server with url must not set args or env")
+        elif self.type in ("http", "sse"):
+            raise ValueError("mcp server with command must use type stdio or omit type")
+        return self
+
+
 class ContainerConfig(BaseModel):
     image: str
     network_mode: str
@@ -261,6 +302,7 @@ class WorkerConfig(BaseModel):
     max_running: int = Field(gt=0)
     priority: int = Field(ge=0)
     env: dict[str, str] = Field(default_factory=dict)
+    mcp_servers: dict[str, McpServerConfig] = Field(default_factory=dict)
 
     @field_validator("task_types")
     @classmethod
@@ -280,6 +322,17 @@ class WorkerConfig(BaseModel):
             _validate_optional_positive_int_env(self.name, self.env, "PI_MODEL_CONTEXT_WINDOW")
         if self.type == "mock":
             resolve_mock_behavior(self.name, self.env)
+        # MCP servers are wired into the agent CLI's own MCP client. Only the
+        # claudecode driver emits the required flags today (codex/pi would need
+        # their own config surfaces), so reject the option elsewhere rather than
+        # silently ignoring it.
+        if self.mcp_servers and self.type != "claudecode":
+            raise ValueError(
+                f"worker {self.name}: mcp_servers is currently only supported for claudecode workers"
+            )
+        for server_name in self.mcp_servers:
+            if not server_name.strip():
+                raise ValueError(f"worker {self.name}: mcp server names must not be empty")
         return self
 
 

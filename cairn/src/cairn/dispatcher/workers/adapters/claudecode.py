@@ -1,11 +1,38 @@
 from __future__ import annotations
 
+import json
+
 from cairn.dispatcher.config import WorkerConfig
 from cairn.dispatcher.workers.base import DriverResult, SeedSessionDriver
 from cairn.dispatcher.workers.health import HealthResult, http_ping, proxies_from_env
 
 
 ANTHROPIC_VERSION = "2023-06-01"
+
+
+def mcp_config_argv(worker: WorkerConfig) -> list[str]:
+    """Flags that expose the worker's configured MCP servers to the Claude Code CLI.
+
+    Returns ``--mcp-config <json> --strict-mcp-config`` when the worker declares
+    any servers, and an empty list otherwise. ``--strict-mcp-config`` makes the
+    agent use only these servers, ignoring any config baked into the image, so
+    the dispatcher config is the single source of truth.
+    """
+    if not worker.mcp_servers:
+        return []
+    servers: dict[str, dict[str, object]] = {}
+    for name, server in worker.mcp_servers.items():
+        if server.command:
+            entry: dict[str, object] = {"type": "stdio", "command": server.command}
+            if server.args:
+                entry["args"] = list(server.args)
+            if server.env:
+                entry["env"] = dict(server.env)
+        else:
+            entry = {"type": server.type or "http", "url": server.url}
+        servers[name] = entry
+    payload = json.dumps({"mcpServers": servers}, separators=(",", ":"), sort_keys=True)
+    return ["--mcp-config", payload, "--strict-mcp-config"]
 
 
 class ClaudeCodeDriver(SeedSessionDriver):
@@ -43,6 +70,7 @@ class ClaudeCodeDriver(SeedSessionDriver):
                 "--session-id",
                 session,
                 "--dangerously-skip-permissions",
+                *mcp_config_argv(worker),
                 "-p",
                 "--",
                 prompt,
@@ -56,6 +84,7 @@ class ClaudeCodeDriver(SeedSessionDriver):
             "-r",
             session,
             "--dangerously-skip-permissions",
+            *mcp_config_argv(worker),
             "-p",
             "--",
             prompt,
