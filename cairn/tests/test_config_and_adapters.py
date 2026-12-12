@@ -123,12 +123,21 @@ def test_malware_re_static_example_config_loads() -> None:
         with pytest.raises(ValueError, match="sample_path"):
             ClaudeCodeDriver().build_execute(worker, "p", "s")
         argv = ClaudeCodeDriver().build_execute(
-            worker, "p", "s", {"sample_path": "/samples/abc", "project_id": "proj_001"}
+            worker,
+            "p",
+            "s",
+            {
+                "sample_path": "/samples/abc",
+                "project_id": "proj_001",
+                "project_scratch_dir": "/tmp/cairn/scratch/proj_001",
+            },
         ).argv
         assert "--mcp-config" in argv and "--strict-mcp-config" in argv
         payload = json.loads(argv[argv.index("--mcp-config") + 1])
-        assert "/samples/abc" in payload["mcpServers"]["ghidra"]["args"]
-        assert "{sample_path}" not in payload["mcpServers"]["ghidra"]["args"]
+        ghidra_args = payload["mcpServers"]["ghidra"]["args"]
+        assert "/samples/abc" in ghidra_args
+        assert "/tmp/cairn/scratch/proj_001" in ghidra_args
+        assert not any("{" in a for a in ghidra_args)
 
 
 def test_verify_task_config_is_optional_and_bounds_min_confidence() -> None:
@@ -346,6 +355,29 @@ def test_mcp_config_missing_placeholder_fails_closed() -> None:
     )
     with pytest.raises(ValueError, match="sample_path"):
         ClaudeCodeDriver().build_execute(worker, "p", "sess", {"project_id": "proj_001"})
+
+
+def test_worker_template_vars_include_builtins() -> None:
+    from cairn.dispatcher.tasks.common import worker_template_vars
+    from cairn.server.models import ProjectDetail, ProjectMeta
+
+    project = ProjectDetail(
+        project=ProjectMeta(
+            id="proj_042",
+            title="t",
+            status="active",
+            bootstrap_enabled=True,
+            created_at="2026-01-01T00:00:00Z",
+            mcp_vars={"sample_path": "/samples/x"},
+        ),
+        facts=[],
+        intents=[],
+        hints=[],
+    )
+    tvars = worker_template_vars(project)
+    assert tvars["sample_path"] == "/samples/x"
+    assert tvars["project_id"] == "proj_042"
+    assert tvars["project_scratch_dir"] == "/tmp/cairn/scratch/proj_042"
 
 
 def test_mcp_server_config_rejects_bad_placeholder_syntax() -> None:
