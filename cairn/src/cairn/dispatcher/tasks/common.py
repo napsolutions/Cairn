@@ -27,11 +27,25 @@ class ConcludeWriteResult:
 def worker_template_vars(project: ProjectDetail) -> dict[str, str]:
     """Resolved {name} values for a worker's MCP-server config placeholders.
 
-    The project's mcp_vars plus dispatcher-provided builtins (project_id).
-    Builtins win on a key clash; the server also forbids reserved keys in
-    mcp_vars, so this is belt-and-suspenders.
+    The project's mcp_vars plus dispatcher-provided builtins. Builtins win on a
+    key clash; the server also forbids reserved keys in mcp_vars, so this is
+    belt-and-suspenders. Builtins:
+
+      project_id          the Cairn project id
+      project_scratch_dir a per-project, container-local writable path. Because
+                          Cairn runs one container per project, it is stable
+                          across that project's task execs, so a tool can keep
+                          warm state there (e.g. Ghidra's --project database) and
+                          reuse it instead of re-analyzing every task. It lives
+                          only for the container's life (torn down per
+                          completed_action). Creating it is the tool's job.
     """
-    return {**project.project.mcp_vars, "project_id": project.project.id}
+    project_id = project.project.id
+    return {
+        **project.project.mcp_vars,
+        "project_id": project_id,
+        "project_scratch_dir": f"/tmp/cairn/scratch/{project_id}",
+    }
 
 
 def preview(text: str, limit: int = LOG_PREVIEW_LIMIT) -> str:

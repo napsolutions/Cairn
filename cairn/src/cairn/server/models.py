@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 # mcp_vars keys double as MCP-config placeholders ({key}); keep them to a safe
 # identifier shape. `project_id` is reserved for a dispatcher-provided builtin.
 MCP_VAR_KEY_RE = re.compile(r"^[a-z][a-z0-9_]*$")
-RESERVED_MCP_VAR_KEYS = frozenset({"project_id"})
+RESERVED_MCP_VAR_KEYS = frozenset({"project_id", "project_scratch_dir"})
 MAX_MCP_VARS = 32
 MAX_MCP_VAR_KEY_LEN = 64
 MAX_MCP_VAR_VALUE_LEN = 1024
